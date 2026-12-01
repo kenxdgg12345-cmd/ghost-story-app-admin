@@ -321,3 +321,47 @@ nav a[aria-current=page]{border-color:rgba(255,190,174,.12);background:rgba(224,
 :root[data-theme="light"] .ep{background:#fffdfa;border-color:#d9d0dd;color:#302a38}
 :root[data-theme="light"] .ep span,:root[data-theme="light"] .now{color:#625a68}
 :root[data-theme="light"] .ep.on{border-color:#a83c32}
+
+/* เอฟเฟกต์ปุ่มขอบนูน 3 มิติ + แสงเรืองฟุ้งสีแดง/ส้ม (Light Up) */
+.btn{
+  position:relative;
+  border:1px solid rgba(255,180,155,.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255,225,215,.38),
+    inset 0 -2px 4px rgba(0,0,0,.38),
+    0 7px 20px rgba(154,46,36,.28);
+  transition:background .22s cubic-bezier(.22,1,.36,1),transform .18s cubic-bezier(.22,1,.36,1),box-shadow .26s cubic-bezier(.22,1,.36,1),border-color .22s ease;
+}
+.btn:hover:not(:disabled),.btn:focus-visible:not(:disabled){
+  background:var(--btn-hover);
+  border-color:rgba(255,192,162,.62);
+  transform:translateY(-1px) scale(1.015);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255,238,228,.68),
+    inset 0 -2px 5px rgba(90,15,10,.45),
+    0 0 20px rgba(242,92,58,.65),
+    0 0 42px rgba(224,82,63,.38),
+    0 10px 26px rgba(0,0,0,.45);
+}
+.btn:active:not(:disabled){
+  transform:translateY(1px) scale(.97);
+  border-color:rgba(255,205,175,.75);
+  box-shadow:
+    inset 0 2px 5px rgba(0,0,0,.52),
+    inset 0 0 12px rgba(255,150,110,.35),
+    0 0 16px rgba(242,92,58,.78),
+    0 0 32px rgba(224,82,63,.48);
+}
+.btn.alt{
+  background:transparent;
+  border:2px solid var(--line);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
+}
+.btn.alt:hover:not(:disabled),.btn.alt:focus-visible:not(:disabled){
+  background:var(--sky);
+  border-color:rgba(242,92,58,.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255,220,205,.25),
+    0 0 16px rgba(242,92,58,.38),
+    0 8px 20px rgba(0,0,0,.3);
+}
