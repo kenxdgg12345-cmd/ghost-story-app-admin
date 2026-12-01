@@ -1,0 +1,492 @@
+'use strict';
+const $app = document.getElementById('app');
+const $nav = document.getElementById('nav');
+const $toast = document.getElementById('toast');
+const state = { user: null, plan: 0, library: { favorites: [], progress: {} } };
+const THEME_KEY = 'ghost-theme';
+function applyTheme(value) { const theme = value === 'light' ? 'light' : 'dark'; document.documentElement.dataset.theme = theme; try { localStorage.setItem(THEME_KEY, theme); } catch (_) {} }
+function toggleTheme() { applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'); const b=document.getElementById('theme-toggle'); if(b){b.textContent=document.documentElement.dataset.theme==='light'?'☀️ โหมดสว่าง':'🌙 โหมดมืด'; b.setAttribute('aria-pressed',String(document.documentElement.dataset.theme==='light'));} }
+try { applyTheme(localStorage.getItem(THEME_KEY)); } catch (_) { applyTheme('dark'); }
+
+// ---------- ตัวช่วย ----------
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (v === true) el.setAttribute(k, '');
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
+  return el;
+}
+let toastTimer;
+function toast(msg) {
+  $toast.textContent = msg; $toast.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $toast.classList.remove('show'), 2400);
+}
+async function api(path, opts = {}) {
+  const res = await fetch('/api' + path, {
+    method: opts.method || 'GET',
+    headers: opts.body ? { 'Content-Type': 'application/json' } : {},
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    credentials: 'same-origin',
+    keepalive: !!opts.keepalive
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || 'เกิดข้อผิดพลาด'), { status: res.status });
+  return data;
+}
+const offlineMsg = 'ตอนนี้ไม่มีอินเทอร์เน็ต ต้องต่ออินเทอร์เน็ตจึงจะดูคลิปได้';
+const isOffline = (e) => e instanceof TypeError;
+
+async function loadSession() {
+  try {
+    state.user = (await api('/me')).user;
+    state.library = state.user ? await api('/me/library') : { favorites: [], progress: {} }; state.plan = state.user ? (state.user.plan||0) : 0;
+  } catch (_) { /* ออฟไลน์: ใช้โหมดผู้เยี่ยมชม */ }
+}
+
+// ---------- เมนู ----------
+function renderNav(route) {
+  const link = (href, text, key) => h('a', { href, 'aria-current': route === key ? 'page' : null }, text);
+  const items = [link('#/', 'เรื่องผีทั้งหมด', 'home'), link('#/plans', 'แพ็กเกจ', 'plans')];
+  if (state.user) {
+    items.push(
+      link('#/profile', 'โปรไฟล์', 'profile'),
+      state.user.is_admin ? link('#/admin', 'แอดมิน', 'admin') : null,
+      h('span', { class: 'who', title: state.user.email || state.user.username }, state.user.email || state.user.username),
+      h('button', { type: 'button', onclick: logout }, 'ออกจากระบบ')
+    );
+  } else {
+    items.push(link('#/login', 'เข้าสู่ระบบ', 'login'));
+  }
+  const themeBtn=h('button',{id:'theme-toggle',class:'theme-toggle',type:'button',onclick:toggleTheme,'aria-pressed':document.documentElement.dataset.theme==='light'},document.documentElement.dataset.theme==='light'?'☀️ โหมดสว่าง':'🌙 โหมดมืด');
+  items.push(themeBtn);
+  $nav.replaceChildren(...items.filter(Boolean));
+}
+async function logout() {
+  try { await api('/logout', { method: 'POST' }); } catch (_) {}
+  state.user = null; state.library = { favorites: [], progress: {} };
+  toast('ออกจากระบบแล้ว'); location.hash = '#/';
+  route();
+}
+
+// ---------- หน้ารายการ ----------
+const fmtTime = (sec) => { sec = Math.max(0, Math.floor(Number(sec) || 0)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
+function storyCard(s) {
+  const pr = state.library.progress[s.id];
+  return h('a', { class: 'card', href: `#/story/${s.id}`, style: `--tint:${s.color}` },
+    h('div', { class: 'cover', 'aria-hidden': 'true' },
+      s.poster ? h('img', { src: `/images/posters/${s.poster}`, alt: '', loading: 'lazy' }) : null,
+      h('span', { class: 'cover-emoji' }, s.emoji),
+      h('span', { class: 'cover-label' }, `VIDEO  ·  ${s.episodes} ตอน`)),
+    h('div', { class: 'body' },
+      h('h2', {}, s.title),
+      h('p', {}, s.summary),
+      h('div', { class: 'meta' },
+        s.locked ? h('span', { class: 'chip' }, `🔒 ดูฟรีใน ${s.releaseDays} วัน · ดูแพ็กเกจ`) : null, h('span', { class: 'chip' }, `${s.episodes} ตอน`),
+        pr ? h('span', { class: 'chip go' }, `ดูถึงตอนที่ ${pr.episode} · ${fmtTime(pr.position)}`) : null,
+        state.library.favorites.includes(s.id) ? h('span', { class: 'fav-mark' }, '♥ เรื่องโปรด') : null)));
+}
+async function viewHome() {
+  const rnd = h('button', { class: 'btn', type: 'button', disabled: true }, '🎲 สุ่มเรื่องให้ฉัน');
+  $app.replaceChildren(
+    h('section', { class: 'hero' },
+      h('div', { class: 'moon', 'aria-hidden': 'true' }),
+      h('p', { class: 'eyebrow' }, 'เรื่องเล่ายามค่ำคืน'),
+      h('h1', {}, 'ห้องเล่าผี'),
+      h('p', { class: 'lead' }, 'ดับไฟ ห่มผ้า แล้วเลือกเรื่องที่กล้าดู… คลิปเรื่องผีแนวตั้ง ดูต่อเนื่องทีละตอน'), rnd),
+    h('h2', { class: 'section' }, 'เลือกเรื่องที่จะดู'));
+  try {
+    const stories = await api('/stories');
+    const available = stories.filter(s => !s.locked);
+    const locked = stories.filter(s => s.locked);
+    rnd.disabled = !available.length;
+    rnd.onclick = () => { if (!available.length) return; location.hash = `#/story/${available[Math.floor(Math.random() * available.length)].id}`; };
+    let category = 'available';
+    const grid = h('div', { class: 'grid' });
+    const empty = h('div', { class: 'empty' });
+    const showCategory = () => {
+      const items = category === 'available' ? available : locked;
+      grid.replaceChildren(...items.map(storyCard));
+      empty.textContent = category === 'available' ? 'ตอนนี้ยังไม่มีเรื่องที่ดูได้' : 'ไม่มีเรื่องที่รอปลดล็อก';
+      empty.hidden = items.length > 0;
+      grid.hidden = items.length === 0;
+    };
+    const availableTab = h('button', { class: 'story-tab active', type: 'button', role: 'tab', 'aria-selected': 'true', onclick: () => select('available') }, `ดูได้ตอนนี้ (${available.length})`);
+    const lockedTab = h('button', { class: 'story-tab', type: 'button', role: 'tab', 'aria-selected': 'false', onclick: () => select('locked') }, `รอปลดล็อก (${locked.length})`);
+    function select(next) {
+      category = next;
+      availableTab.classList.toggle('active', next === 'available');
+      lockedTab.classList.toggle('active', next === 'locked');
+      availableTab.setAttribute('aria-selected', String(next === 'available'));
+      lockedTab.setAttribute('aria-selected', String(next === 'locked'));
+      showCategory();
+    }
+    $app.append(h('div', { class: 'story-tabs', role: 'tablist', 'aria-label': 'หมวดหมู่เรื่อง' }, availableTab, lockedTab), grid, empty);
+    showCategory();
+  } catch (e) {
+    $app.append(h('div', { class: 'empty' }, isOffline(e) ? offlineMsg : e.message));
+  }
+  $app.append(h('p', { class: 'warn' }, 'คลิปเรื่องผีอาจทำให้ขนลุก ดูคนเดียวตอนดึกด้วยความรับผิดชอบนะ'));
+}
+async function viewProfile() {
+  if (!state.user) { location.hash = '#/login'; return; }
+  const identity = state.user.email || state.user.username;
+  const initial = Array.from(identity.trim())[0]?.toUpperCase() || 'ผ';
+  const favoriteSection = h('section', { class: 'profile-section' });
+  const historySection = h('section', { class: 'profile-section' });
+  $app.replaceChildren(
+    h('div', { class: 'profile-heading' }, h('p', { class: 'eyebrow' }, 'บัญชีของฉัน'), h('h1', {}, 'โปรไฟล์'), h('p', { class: 'lead' }, 'รวมเรื่องที่คุณชอบและเรื่องที่เคยดูไว้ในที่เดียว')),
+    h('section', { class: 'profile-summary' }, h('span', { class: 'profile-avatar', 'aria-hidden': 'true' }, initial), h('div', {}, h('strong', {}, state.user.username), h('span', {}, identity))),
+    favoriteSection,
+    historySection
+  );
+  try {
+    const stories = await api('/stories');
+    const favorites = stories.filter((s) => state.library.favorites.includes(s.id));
+    const history = stories.filter((s) => state.library.progress[s.id]);
+    favoriteSection.append(h('div', { class: 'profile-section-heading' }, h('h2', {}, 'เรื่องที่ชอบ'), h('span', {}, `${favorites.length} เรื่อง`)));
+    favoriteSection.append(favorites.length ? h('div', { class: 'grid' }, favorites.map(storyCard))
+      : h('div', { class: 'profile-empty' }, 'ยังไม่มีเรื่องโปรด กดหัวใจบนหน้าเล่นคลิปเพื่อเก็บเรื่องไว้ที่นี่'));
+    historySection.append(h('div', { class: 'profile-section-heading' }, h('h2', {}, 'ประวัติการดู'), h('span', {}, `${history.length} เรื่อง`)));
+    historySection.append(history.length ? h('div', { class: 'grid' }, history.map(storyCard))
+      : h('div', { class: 'profile-empty' }, 'เรื่องที่คุณเริ่มดูจะปรากฏในส่วนนี้'));
+  } catch (e) {
+    $app.append(h('div', { class: 'empty' }, isOffline(e) ? offlineMsg : e.message));
+  }
+}
+
+// ---------- ผู้ดูแล ----------
+async function renderAdminReleaseDays(panel) {
+  panel.replaceChildren(h('p',{class:'lead'},'กำหนดจำนวนวันหลังลงเรื่อง ก่อนเปิดให้ดูฟรี ใส่ 0 เพื่อเปิดดูฟรีได้ทันที'));
+  try {
+    const rows=await api('/admin/stories');
+    panel.append(...rows.map(story=>{
+      const days=h('input',{type:'number',min:'0',max:'3650',step:'1',value:String(story.release_days),'aria-label':`จำนวนวันของเรื่อง ${story.title}`});
+      const status=h('span',{class:'hint'},'');
+      return h('section',{class:'form admin-story'},h('h2',{},story.title),h('p',{class:'hint'},`ลงเรื่อง: ${new Date(story.published_at+'Z').toLocaleDateString('th-TH')}`),h('label',{},'ปล่อยฟรีหลัง (วัน)'),days,h('button',{class:'btn',type:'button',onclick:async()=>{try{const result=await api(`/admin/stories/${story.id}/release-days`,{method:'PUT',body:{releaseDays:Number(days.value)}});story.release_days=result.releaseDays;status.textContent='บันทึกแล้ว';toast('อัปเดตวันปล่อยฟรีแล้ว');}catch(e){status.textContent=e.message;}}},'บันทึก'),status);
+    }));
+  } catch(e){panel.append(h('div',{class:'empty'},e.message));}
+}
+const ADMIN_DB_CONFIG={
+  users:{label:'สมาชิก',fields:[['username','ชื่อผู้ใช้','text'],['email','อีเมล','email'],['plan','แพ็ก (0–2)','number']]},
+  stories:{label:'เรื่องเล่า',fields:[['title','ชื่อเรื่อง','text'],['summary','เรื่องย่อ','textarea'],['releaseDays','ปล่อยฟรีหลัง (วัน)','number']]},
+  favorites:{label:'เรื่องโปรด',fields:[['user_id','รหัสสมาชิก','number'],['story_id','รหัสเรื่อง','number']]},
+  progress:{label:'ประวัติดู',fields:[['user_id','รหัสสมาชิก','number'],['story_id','รหัสเรื่อง','number'],['episode','ตอนที่','number'],['position','วินาทีที่ดูค้าง','number']]}
+};
+async function renderAdminDatabase(panel,table='users') {
+  panel.replaceChildren(h('p',{class:'lead'},'ดูและจัดการข้อมูลในฐานข้อมูลปัจจุบัน แก้ไขหรือลบแล้วมีผลกับข้อมูลสมาชิกทันที'));
+  const status=h('p',{class:'db-status','aria-live':'polite'},'');
+  const tables=h('div',{class:'db-tabs',role:'tablist','aria-label':'ตารางฐานข้อมูล'});
+  const records=h('div',{class:'db-records'});
+  for(const [key,config] of Object.entries(ADMIN_DB_CONFIG)) tables.append(h('button',{class:`story-tab ${key===table?'active':''}`,type:'button',role:'tab','aria-selected':String(key===table),onclick:()=>renderAdminDatabase(panel,key)},config.label));
+  panel.append(tables,status,records);
+  try {
+    const data=await api(`/admin/database/${table}`);
+    const config=ADMIN_DB_CONFIG[table];
+    if(!data.rows.length){records.append(h('div',{class:'empty'},'ตารางนี้ยังไม่มีข้อมูล'));return;}
+    records.append(...data.rows.map(row=>{
+      const identity=table==='users'?`สมาชิก #${row.id}${row.is_admin?' · แอดมิน':''} · ${row.username}`:table==='stories'?`เรื่อง #${row.id} · ${row.title}`:table==='favorites'?`สมาชิก #${row.user_id} · ${row.story_title}`:`สมาชิก #${row.user_id} · ${row.story_title}`;
+      let facts=[];
+      if(table==='users') facts=[`อีเมล: ${row.email||'—'}`,`แพ็ก: ${row.plan}`,`สมัครเมื่อ: ${row.created_at}`,`เรื่องโปรด ${row.favorite_count} · ประวัติดู ${row.progress_count}`];
+      if(table==='stories') facts=[row.summary,`ปล่อยฟรีหลัง ${row.releaseDays} วัน · ${row.episode_count} ตอน`, `เรื่องโปรด ${row.favorite_count} · ประวัติดู ${row.progress_count}`];
+      if(table==='favorites') facts=[`${row.username}${row.email?` (${row.email})`:''}`,row.story_title];
+      if(table==='progress') facts=[`${row.username}${row.email?` (${row.email})`:''}`,row.story_title,`ดูถึงตอนที่ ${row.episode}/${row.episode_count} · ${fmtTime(row.position)} · อัปเดต ${row.updated_at}`];
+      const inputs={};
+      const editor=h('div',{class:'db-editor',hidden:true});
+      for(const [key,label,type] of config.fields){
+        let control;
+        if(type==='textarea') control=h('textarea',{rows:'4',maxlength:'2000'},String(row[key]??''));
+        else if(key==='plan') control=h('select',{},[0,1,2].map(n=>h('option',{value:String(n),selected:Number(row[key])===n},`${n}${n===0?' · ไม่มีแพ็ก':n===1?' · ดูล่วงหน้า':' · ดูล่วงหน้า + ภาพเคลื่อนไหว'}`)));
+        else control=h('input',{type,min:key==='episode'?'1':type==='number'?'0':null,step:key==='position'?'0.1':type==='number'?'1':null,value:String(row[key]??''),disabled:key==='email'&&!!row.is_admin});
+        inputs[key]=control;
+        editor.append(h('label',{},label,control));
+      }
+      const edit=h('button',{class:'btn alt',type:'button',onclick:()=>{editor.hidden=false;edit.hidden=true;save.hidden=false;cancel.hidden=false;}},'แก้ไข');
+      const cancel=h('button',{class:'btn alt',type:'button',hidden:true,onclick:()=>{editor.hidden=true;edit.hidden=false;save.hidden=true;cancel.hidden=true;}},'ยกเลิก');
+      const save=h('button',{class:'btn',type:'button',hidden:true,onclick:async()=>{
+        try {
+          const body={}; for(const [key] of config.fields) body[key]=inputs[key].value;
+          if(table==='users') body.plan=Number(body.plan);
+          if(table==='stories') body.releaseDays=Number(body.releaseDays);
+          if(table==='favorites'||table==='progress'){body.userId=Number(body.user_id);body.storyId=Number(body.story_id);delete body.user_id;delete body.story_id;}
+          if(table==='progress'){body.episode=Number(body.episode);body.position=Number(body.position);}
+          const endpoint=table==='favorites'||table==='progress'?`/admin/database/${table}/${row.user_id}/${row.story_id}`:`/admin/database/${table}/${row.id}`;
+          await api(endpoint,{method:'PUT',body});toast('บันทึกข้อมูลแล้ว');renderAdminDatabase(panel,table);
+        } catch(e){status.textContent=e.message;}
+      }},'บันทึก');
+      const cannotDeleteAdmin=table==='users'&&(row.is_admin||row.id===state.user.id);
+      const remove=h('button',{class:'btn danger',type:'button',disabled:cannotDeleteAdmin||table==='stories'&&data.rows.length<=1,title:cannotDeleteAdmin?'ป้องกันการลบบัญชีแอดมิน':null,onclick:async()=>{
+        const detail=table==='users'?'ข้อมูลโปรดและประวัติการดูของสมาชิกจะถูกลบตามไปด้วย':table==='stories'?'ตอนของเรื่อง รายการโปรด และประวัติการดูของเรื่องจะถูกลบตามไปด้วย (ไฟล์คลิปในโฟลเดอร์ videos ไม่ถูกลบ)':'รายการนี้จะถูกลบถาวร';
+        if(!confirm(`ยืนยันลบ ${identity} ใช่ไหม? ${detail}`)) return;
+        try { const endpoint=table==='favorites'||table==='progress'?`/admin/database/${table}/${row.user_id}/${row.story_id}`:`/admin/database/${table}/${row.id}`; await api(endpoint,{method:'DELETE'});toast('ลบข้อมูลแล้ว');renderAdminDatabase(panel,table); }
+        catch(e){status.textContent=e.message;}
+      }},'ลบ');
+      return h('section',{class:'form db-record'},h('div',{class:'db-record-head'},h('h2',{},identity),h('div',{class:'db-actions'},edit,cancel,save,remove)),h('div',{class:'db-facts'},facts.map(value=>h('p',{},value))),editor);
+    }));
+  } catch(e){status.textContent=e.message;records.append(h('div',{class:'empty'},e.message));}
+}
+async function viewAdmin() {
+  if(!state.user?.is_admin){$app.replaceChildren(h('div',{class:'empty'},'บัญชีนี้ไม่มีสิทธิ์ผู้ดูแล'));return;}
+  const panel=h('div',{class:'admin-panel'});
+  const releaseTab=h('button',{class:'story-tab active',type:'button',role:'tab','aria-selected':'true'},'วันปล่อยฟรี');
+  const databaseTab=h('button',{class:'story-tab',type:'button',role:'tab','aria-selected':'false'},'ฐานข้อมูล');
+  const tabs=h('div',{class:'admin-tabs',role:'tablist','aria-label':'เครื่องมือแอดมิน'},releaseTab,databaseTab);
+  const activate=(active)=>{releaseTab.classList.toggle('active',active==='release');databaseTab.classList.toggle('active',active==='database');releaseTab.setAttribute('aria-selected',String(active==='release'));databaseTab.setAttribute('aria-selected',String(active==='database'));};
+  releaseTab.addEventListener('click',()=>{activate('release');renderAdminReleaseDays(panel);});
+  databaseTab.addEventListener('click',()=>{activate('database');renderAdminDatabase(panel);});
+  $app.replaceChildren(h('h1',{},'แอดมิน'),tabs,panel);
+  await renderAdminReleaseDays(panel);
+}
+async function viewPlans() {
+ if(!state.user){$app.replaceChildren(h('h1',{},'แพ็กเกจดูล่วงหน้า'),h('p',{},'เข้าสู่ระบบก่อนเลือกแพ็ก'),h('a',{href:'#/login'},'เข้าสู่ระบบ'));return;}
+ let data; try { data=await api('/plans'); } catch(e){$app.replaceChildren(h('p',{},e.message));return;}
+ const currentName=data.plan===2?'ดูล่วงหน้า + ภาพเคลื่อนไหว':data.plan===1?'ดูล่วงหน้า':'ยังไม่มีแพ็ก';
+ const status=h('div',{class:'plan-current'},h('span',{},'แพ็กปัจจุบัน'),h('strong',{},currentName));
+ const cancel=data.plan?h('button',{class:'btn alt cancel-plan',type:'button',onclick:async()=>{if(!confirm('ยกเลิกแพ็กปัจจุบันใช่ไหม? สิทธิ์ดูล่วงหน้าและภาพเคลื่อนไหวจะถูกปิดทันที'))return;try{await api('/plans/cancel',{method:'POST'});state.plan=0;toast('ยกเลิกแพ็กแล้ว');viewPlans();}catch(e){toast(e.message)}}},'ยกเลิกแพ็ก'):null;
+ const cards=data.plans.map(p=>{
+   const premium=p.id===2, active=data.plan===p.id;
+   const benefits=premium?['ดูเรื่องใหม่ได้ก่อนกำหนด','ใช้ได้กับทุกเรื่องที่เพิ่มในอนาคต','สิทธิ์เพิ่มเติมของแพ็กนี้ (กำลังกำหนดรายละเอียด)']:['ดูเรื่องใหม่ได้ก่อนกำหนด','ใช้ได้กับทุกเรื่องที่เพิ่มในอนาคต'];
+   const buy=h('button',{class:`btn plan-cta ${premium?'featured':''}`,type:'button',disabled:active,onclick:async()=>{try{const order=await api('/demo-orders',{method:'POST',body:{plan:p.id}});location.hash=`#/demo-payment/${order.token}`;}catch(e){toast(e.message)}}},active?'ใช้งานอยู่':'สั่งซื้อแพ็ก');
+   return h('section',{class:`plan-card ${premium?'premium':''} ${active?'selected':''}`},premium?h('span',{class:'plan-badge'},'สิทธิ์ครบกว่า'):null,h('p',{class:'plan-kicker'},`แพ็ก ${p.id}`),h('h2',{},p.title),h('div',{class:'plan-price'},h('strong',{},`฿${p.price}`),h('span',{},'ยอดจำลอง · ไม่มีการตัดเงินจริง')),h('ul',{class:'plan-benefits'},benefits.map(text=>h('li',{},h('span',{class:'check'},'✓'),text))),buy);
+ });
+ $app.replaceChildren(h('section',{class:'plans-heading'},h('p',{class:'eyebrow'},'เลือกสิทธิ์ที่เหมาะกับคุณ'),h('h1',{},'แพ็กเกจพิเศษ'),h('p',{class:'lead'},'ดูเรื่องใหม่ก่อนใคร และเลือกแพ็กที่ได้สิทธิ์มากกว่าได้')),status,...(cancel?[cancel]:[]),h('div',{class:'plans-grid'},cards),h('p',{class:'plans-note'},'ระบบซื้อในเวอร์ชันนี้เป็นการทดลอง ยังไม่มีการตัดเงินจริง'));
+}
+async function viewDemoPayment(token) {
+  const phoneView=window.matchMedia('(max-width: 650px)').matches;
+  const shell=h('section',{class:'demo-payment'},h('a',{class:'payment-back',href:'#/plans'},'‹ กลับไปแพ็กเกจ'),h('p',{class:'eyebrow'},'หน้าชำระเงินจำลอง'),h('h1',{},'สแกน QR เพื่อยืนยันคำสั่งซื้อ'),h('p',{class:'payment-disclosure'},'เดโมเท่านั้น · ไม่มีการรับเงินจริง ไม่มีบัญชีธนาคารหรือ PromptPay เชื่อมต่อ'));
+  if(phoneView)shell.classList.add('phone-view');
+  const content=h('div',{class:'payment-content'},h('p',{class:'lead'},'กำลังตรวจสอบคำสั่งซื้อ…'));
+  shell.append(content); $app.replaceChildren(shell);
+  let finished=false;
+  if(paymentPollTimer){clearInterval(paymentPollTimer);paymentPollTimer=null;}
+  async function refresh() {
+    try {
+      const order=await api(`/demo-orders/${encodeURIComponent(token)}`);
+      if(order.status==='paid') {
+        finished=true;if(paymentPollTimer){clearInterval(paymentPollTimer);paymentPollTimer=null;} if(state.user) state.plan=Math.max(state.plan||0,order.plan);
+        content.replaceChildren(h('div',{class:'payment-result success'},h('span',{class:'payment-result-icon','aria-hidden':'true'},'✓'),h('h2',{},'ยืนยันการจ่ายจำลองแล้ว'),h('p',{},`เปิดใช้แพ็ก “${order.planTitle}” เรียบร้อย · ไม่มีการตัดเงินจริง`),h('a',{class:'btn',href:'#/plans'},'กลับไปดูแพ็กของฉัน')));
+        return;
+      }
+      if(order.status==='expired') {
+        finished=true;if(paymentPollTimer){clearInterval(paymentPollTimer);paymentPollTimer=null;} content.replaceChildren(h('div',{class:'payment-result'},h('h2',{},'QR จำลองหมดอายุแล้ว'),h('p',{},'กรุณากลับไปหน้าแพ็กเกจแล้วสั่งซื้อใหม่'),h('a',{class:'btn',href:'#/plans'},'กลับไปแพ็กเกจ')));return;
+      }
+      const qrBox=h('div',{class:'payment-qr','aria-label':'QR สำหรับเปิดหน้ายืนยันจำลอง'});
+      if(!phoneView&&typeof qrcode==='function') { const qr=qrcode(0,'M');qr.addData(order.paymentUrl);qr.make();qrBox.innerHTML=qr.createSvgTag({cellSize:6,margin:4,scalable:true}); }
+      else if(!phoneView) qrBox.append(h('p',{},'สร้าง QR ไม่สำเร็จ กรุณารีโหลดหน้า'));
+      const networkNote=/localhost|127\.0\.0\.1/.test(new URL(order.paymentUrl).hostname)?'เปิดเว็บนี้จากเครื่องที่ใช้แอปก่อน แล้วค่อยสแกนจากมือถือบน Wi-Fi เดียวกัน':'สแกนด้วยมือถือที่เชื่อมต่อเครือข่ายเดียวกับเครื่องที่เปิดแอป';
+      const confirm=h('button',{class:'btn payment-confirm',type:'button',onclick:async()=>{confirm.disabled=true;try{await api(`/demo-orders/${encodeURIComponent(token)}/confirm`,{method:'POST'});await refresh();}catch(e){confirm.disabled=false;toast(e.message);}}},'ยืนยันจ่ายเงินจำลอง');
+      const created=new Date(order.createdAt).toLocaleString('th-TH');
+      content.replaceChildren(h('div',{class:'payment-order'},h('p',{class:'plan-kicker'},`คำสั่งซื้อจำลอง ${order.token.slice(0,8).toUpperCase()}`),h('h2',{},order.planTitle),h('div',{class:'payment-amount'},`฿${order.amount}`),h('p',{},`สร้างเมื่อ ${created}`),h('p',{class:'payment-expiry'},'QR ใช้ได้ 15 นาที'),h('span',{class:'demo-stamp'},'DEMO · ไม่ใช่การชำระเงินจริง')),
+        h('div',{class:'payment-scan'},qrBox,h('p',{},phoneView?'คุณเปิดหน้ายืนยันจาก QR บนมือถือแล้ว':'สแกน QR ด้วยมือถือเพื่อเปิดหน้าเว็บยืนยัน'),h('p',{class:'payment-network-note'},phoneView?'ตรวจสอบว่าเป็นคำสั่งซื้อจำลองที่ต้องการยืนยัน':networkNote)),
+        h('div',{class:'payment-action'},confirm,h('p',{},'หรือกดยืนยันบนเครื่องนี้เพื่อทดสอบระบบ')));
+    } catch(e) {
+      finished=true;if(paymentPollTimer){clearInterval(paymentPollTimer);paymentPollTimer=null;}content.replaceChildren(h('div',{class:'payment-result'},h('h2',{},'เปิดคำสั่งซื้อไม่ได้'),h('p',{},e.message),h('a',{class:'btn',href:'#/plans'},'กลับไปแพ็กเกจ')));
+    }
+  }
+  await refresh();
+  if(!finished)paymentPollTimer=setInterval(refresh,4000);
+}
+async function viewStory(id) {
+  $app.replaceChildren(h('p', { class: 'lead' }, 'กำลังเปิดเรื่อง…'));
+  const back = h('p', { class: 'switch' }, h('a', { href: '#/' }, 'กลับหน้าเรื่องผีทั้งหมด'));
+  let s;
+  try { s = await api(`/stories/${id}`); }
+  catch (e) { $app.replaceChildren(h('div', { class: 'empty' }, isOffline(e) ? offlineMsg : e.message), back); return; }
+  const eps = s.episodes;
+  if (!eps.length) { $app.replaceChildren(h('div', { class: 'empty' }, 'เรื่องนี้ยังไม่มีคลิป'), back); return; }
+
+  const saved = state.library.progress[s.id];
+  let cur = saved && eps.some((e) => e.ep_no === saved.episode) ? saved.episode : eps[0].ep_no;
+  let resumeAt = saved && saved.episode === cur ? saved.position : 0;
+  let lastSave = 0, dirty = false;
+  const epTitle = (e) => e.title || `ตอนที่ ${e.ep_no}`;
+  const idxOf = (n) => eps.findIndex((e) => e.ep_no === n);
+
+  const favBtn = h('button', { class: 'fav', type: 'button', onclick: toggleFav });
+  const paintFav = () => {
+    const on = state.library.favorites.includes(s.id);
+    favBtn.setAttribute('aria-pressed', String(on));
+    favBtn.textContent = on ? '♥ เรื่องโปรด' : '♡ เก็บไว้';
+  };
+  async function toggleFav() {
+    if (!state.user) { toast('เข้าสู่ระบบก่อนจึงจะเก็บเรื่องโปรดได้'); return; }
+    const on = !state.library.favorites.includes(s.id);
+    try {
+      await api(`/stories/${s.id}/favorite`, { method: 'PUT', body: { on } });
+      state.library.favorites = on ? [...state.library.favorites, s.id] : state.library.favorites.filter((x) => x !== s.id);
+      paintFav();
+    } catch (e) { toast(isOffline(e) ? offlineMsg : e.message); }
+  }
+
+  const video = h('video', { class: 'player-video', controls: true, playsinline: true, preload: 'metadata', poster: s.poster ? `/images/posters/${s.poster}` : null });
+  const errEl = h('p', { class: 'err', role: 'alert' });
+  const now = h('div', { class: 'now' });
+  const list = h('div', { class: 'eps', role: 'list' });
+  const prev = h('button', { class: 'btn alt', type: 'button', onclick: () => play(eps[idxOf(cur) - 1].ep_no, 0, true) }, '‹ ตอนก่อนหน้า');
+  const next = h('button', { class: 'btn', type: 'button', onclick: () => play(eps[idxOf(cur) + 1].ep_no, 0, true) }, 'ตอนถัดไป ›');
+
+  // บันทึกตอน + วินาทีที่ดูค้าง (เฉพาะสมาชิก)
+  function save(position, episode = cur) {
+    if (!state.user) return;
+    const pos = Math.max(0, Number(position) || 0);
+    state.library.progress[s.id] = { episode, position: pos };
+    api(`/stories/${s.id}/progress`, { method: 'PUT', body: { episode, position: Math.round(pos * 10) / 10 }, keepalive: true }).catch(() => {});
+  }
+  function flush() { if (dirty && video.currentTime > 0 && !video.ended) save(video.currentTime); dirty = false; }
+
+  function paintList() {
+    list.replaceChildren(...eps.map((e) => h('button', { class: `ep ${e.ep_no === cur ? 'on' : ''}`, type: 'button', 'aria-current': e.ep_no === cur ? 'true' : null, onclick: () => play(e.ep_no, 0, true) },
+      h('b', {}, epTitle(e)), h('span', {}, fmtTime(e.duration)))));
+    const i = idxOf(cur);
+    now.textContent = `${epTitle(eps[i])} · ตอน ${i + 1} จาก ${eps.length}`;
+    prev.disabled = i === 0; next.disabled = i === eps.length - 1;
+  }
+  function play(n, at, auto) {
+    flush(); errEl.textContent = '';
+    cur = n; resumeAt = at; lastSave = 0;
+    video.src = `/api/stories/${s.id}/episodes/${n}/video`;
+    video.load();
+    paintList();
+    if (auto) { save(0, n); video.play().catch(() => {}); }
+  }
+
+  video.addEventListener('loadedmetadata', () => {
+    if (resumeAt > 0 && resumeAt < video.duration - 1) video.currentTime = resumeAt;
+    resumeAt = 0;
+  });
+  video.addEventListener('timeupdate', () => {
+    if (!state.user || video.seeking) return;
+    dirty = true;
+    const t0 = Date.now();
+    if (t0 - lastSave > 5000) { lastSave = t0; dirty = false; save(video.currentTime); }
+  });
+  video.addEventListener('pause', flush);
+  video.addEventListener('error', () => { errEl.textContent = 'เล่นคลิปไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่'; });
+  video.addEventListener('ended', () => {
+    dirty = false;
+    const i = idxOf(cur);
+    if (i < eps.length - 1) play(eps[i + 1].ep_no, 0, true);
+    else { save(0, eps[0].ep_no); toast('จบเรื่องแล้ว… ขอให้หลับสบายนะ 👻'); }
+  });
+  const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
+  document.addEventListener('visibilitychange', onHide);
+  onLeave = () => {
+    flush();
+    document.removeEventListener('visibilitychange', onHide);
+    video.pause(); video.removeAttribute('src'); video.load();
+  };
+
+  $app.replaceChildren(
+    h('div', { class: 'reader-bar' }, h('a', { href: '#/' }, '‹ กลับ'), h('strong', {}, s.title), favBtn),
+    h('section', { class: 'player', style: `--tint:${s.color}`, 'aria-label': s.title }, video),
+    errEl, now,
+    h('div', { class: 'pager' }, prev, next),
+    h('h2', { class: 'section' }, 'เลือกตอน'), list,
+    h('p', { class: 'tip' }, state.user ? 'ระบบจำตำแหน่งที่ดูค้างไว้ให้ เปิดใหม่แล้วเล่นต่อได้เลย' : 'เข้าสู่ระบบเพื่อให้ระบบจำตำแหน่งที่ดูค้างไว้'));
+  paintFav();
+  play(cur, resumeAt, false);
+}
+let keyHandler = null;
+let onLeave = null;
+let paymentPollTimer = null;
+document.addEventListener('keydown', (e) => keyHandler && keyHandler(e));
+
+// ---------- สมัคร / เข้าสู่ระบบ ----------
+function viewAuth(mode) {
+  const isReg = mode === 'register';
+  const err = h('p', { class: 'err', role: 'alert' });
+  const user = h('input', { id: 'u', name: 'username', autocomplete: 'username', required: true, maxlength: 30 });
+  const pass = h('input', { id: 'p', name: 'password', type: 'password', required: true,
+    autocomplete: isReg ? 'new-password' : 'current-password', minlength: isReg ? 8 : null, maxlength: 128 });
+  const btn = h('button', { class: 'btn', type: 'submit' }, isReg ? 'สมัครสมาชิก' : 'เข้าสู่ระบบ');
+  const googleArea = h('div', { class: 'google-button-area' });
+  const googleStatus = h('p', { class: 'google-status', role: 'status', 'aria-live': 'polite' });
+  const form = h('form', { class: 'form', onsubmit: async (ev) => {
+    ev.preventDefault(); err.textContent = ''; btn.disabled = true;
+    try {
+      const r = await api(isReg ? '/register' : '/login', { method: 'POST', body: { username: user.value.trim(), password: pass.value } });
+      state.user = r.user; state.library = await api('/me/library');
+      toast(isReg ? 'สมัครสมาชิกเรียบร้อย' : `ยินดีต้อนรับกลับ ${r.user.username}`);
+      location.hash = '#/';
+    } catch (e) { err.textContent = isOffline(e) ? offlineMsg : e.message; }
+    btn.disabled = false;
+  } },
+    h('h1', {}, isReg ? 'สมัครสมาชิก' : 'เข้าสู่ระบบ'),
+    h('p', { class: 'auth-intro' }, isReg ? 'สร้างบัญชีเพื่อเก็บเรื่องโปรดและดูต่อจากตำแหน่งที่ค้างไว้' : 'กลับมาดูเรื่องโปรดและต่อจากตำแหน่งที่ดูค้างไว้'),
+    h('label', { for: 'u' }, 'ชื่อผู้ใช้'), user,
+    isReg ? h('p', { class: 'hint' }, '3-30 ตัว ใช้ตัวอักษร ตัวเลข _ . - ได้') : null,
+    h('label', { for: 'p' }, 'รหัสผ่าน'), pass,
+    isReg ? h('p', { class: 'hint' }, 'อย่างน้อย 8 ตัวอักษร') : null,
+    err, btn,
+    h('div', { class: 'auth-divider' }, h('span', {}, 'หรือใช้บัญชี Google')),
+    googleArea, googleStatus,
+    h('p', { class: 'switch' }, isReg ? 'มีบัญชีแล้ว? ' : 'ยังไม่มีบัญชี? ',
+      h('a', { href: isReg ? '#/login' : '#/register' }, isReg ? 'เข้าสู่ระบบ' : 'สมัครสมาชิก')));
+  $app.replaceChildren(form);
+  setupGoogleAuth(googleArea, googleStatus);
+  user.focus();
+}
+
+async function setupGoogleAuth(container, status) {
+  try {
+    const { googleClientId } = await api('/auth/config');
+    if (!googleClientId) {
+      container.append(h('button', { class: 'google-disabled', type: 'button', disabled: true },
+        h('span', { class: 'google-g', 'aria-hidden': 'true' }, 'G'), ' ดำเนินการต่อด้วย Google'));
+      status.textContent = 'ยังใช้ Google ไม่ได้ เพราะแอปยังไม่มี Google OAuth Client ID โปรดตั้งค่าตาม README แล้วปิดและเปิดแอปใหม่';
+      return;
+    }
+    const deadline = Date.now() + 8000;
+    while (!window.google?.accounts?.id && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!window.google?.accounts?.id) throw new Error('โหลดบริการ Google ไม่สำเร็จ');
+    const { nonce } = await api('/auth/nonce');
+    window.google.accounts.id.initialize({
+      client_id: googleClientId,
+      nonce,
+      callback: async (response) => {
+        status.textContent = 'กำลังตรวจสอบบัญชี Google…';
+        try {
+          const result = await api('/auth/google', { method: 'POST', body: { credential: response.credential } });
+          state.user = result.user;
+          state.library = await api('/me/library');
+          toast('เข้าสู่ระบบด้วย Google แล้ว');
+          location.hash = '#/';
+        } catch (e) { status.textContent = isOffline(e) ? offlineMsg : e.message; }
+      }
+    });
+    window.google.accounts.id.renderButton(container, {
+      type: 'standard', theme: 'filled_black', size: 'large', shape: 'pill',
+      text: 'continue_with', width: Math.min(340, Math.max(250, Math.floor(container.clientWidth)))
+    });
+  } catch (e) {
+    status.textContent = isOffline(e) ? offlineMsg : e.message;
+  }
+}
+
+// ---------- เราท์เตอร์ ----------
+async function route() {
+  if(paymentPollTimer){clearInterval(paymentPollTimer);paymentPollTimer=null;}
+  keyHandler = null;
+  if (onLeave) { const leave = onLeave; onLeave = null; leave(); }
+  const [, name, arg] = (location.hash || '#/').slice(1).split('/');
+  const key = name === 'story' ? 'story' : name === 'profile' || name === 'library' ? 'profile' : name === 'login' || name === 'register' ? 'login' : name === 'admin' ? 'admin' : name === 'plans' ? 'plans' : name==='demo-payment'?'payment':'home';
+  renderNav(key);
+  if ((name === 'login' || name === 'register') && state.user) { location.hash = '#/'; return; }
+  if (name === 'library') { location.hash = '#/profile'; return; }
+  if (name === 'admin') await viewAdmin();
+  else if (name === 'plans') await viewPlans();
+  else if (name === 'story' && /^\d+$/.test(arg || '')) await viewStory(arg);
+  else if (name === 'profile') await viewProfile();
+  else if (name === 'demo-payment' && /^[a-f0-9]{48}$/.test(arg||'')) await viewDemoPayment(arg);
+  else if (name === 'login') viewAuth('login');
+  else if (name === 'register') viewAuth('register');
+  else await viewHome();
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', route);
+(async () => { await loadSession(); route(); })();
+
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));

@@ -1,0 +1,15 @@
+{
+  "name": "story-room",
+  "version": "1.0.0",
+  "description": "เว็บ/PWA เล่าเรื่องผี มีระบบสมัครสมาชิก (Node.js + SQLite)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "better-sqlite3": "^12.0.0",
+    "express": "^4.21.0",
+    "jsonwebtoken": "^9.0.2",
+    "google-auth-library": "^10.5.0"
+  }
+}
