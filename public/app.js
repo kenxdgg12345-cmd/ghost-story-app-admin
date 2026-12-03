@@ -1,12 +1,46 @@
 'use strict';
 const $app = document.getElementById('app');
-const $nav = document.getElementById('nav');
+const $drawer = document.getElementById('drawer');
+const $backdrop = document.getElementById('drawer-backdrop');
+const $menuToggle = document.getElementById('menu-toggle');
 const $toast = document.getElementById('toast');
-const state = { user: null, plan: 0, library: { favorites: [], progress: {} } };
+const state = { user: null, plan: 0, library: { favorites: [], progress: {} }, drawerOpen: false, settingsOpen: false, currentRoute: 'home' };
 const THEME_KEY = 'ghost-theme';
+const NAV_SIDE_KEY = 'ghost_nav_side';
+const NAV_ANIM_KEY = 'ghost_nav_anim';
+const NAV_ANIMS = [
+  ['overlay', 'Overlay (เลื่อนทับ)'],
+  ['push', 'Push (ดันหน้าหลบ)'],
+  ['reveal', 'Reveal (หน้าถอยหลบ)'],
+  ['floating', 'Floating (แผงลอยขอบมน)']
+];
+
 function applyTheme(value) { const theme = value === 'light' ? 'light' : 'dark'; document.documentElement.dataset.theme = theme; try { localStorage.setItem(THEME_KEY, theme); } catch (_) {} }
-function toggleTheme() { applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'); const b=document.getElementById('theme-toggle'); if(b){b.textContent=document.documentElement.dataset.theme==='light'?'☀️ โหมดสว่าง':'🌙 โหมดมืด'; b.setAttribute('aria-pressed',String(document.documentElement.dataset.theme==='light'));} }
-try { applyTheme(localStorage.getItem(THEME_KEY)); } catch (_) { applyTheme('dark'); }
+function applyNavSide(value) { const side = value === 'right' ? 'right' : 'left'; document.documentElement.dataset.navSide = side; try { localStorage.setItem(NAV_SIDE_KEY, side); } catch (_) {} }
+function applyNavAnim(value) { const ok = NAV_ANIMS.some(([k]) => k === value); const anim = ok ? value : 'overlay'; document.documentElement.dataset.navAnim = anim; try { localStorage.setItem(NAV_ANIM_KEY, anim); } catch (_) {} }
+
+function toggleTheme() {
+  applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+  renderNav(state.currentRoute);
+}
+try {
+  applyTheme(localStorage.getItem(THEME_KEY));
+  applyNavSide(localStorage.getItem(NAV_SIDE_KEY) || 'left');
+  applyNavAnim(localStorage.getItem(NAV_ANIM_KEY) || 'overlay');
+} catch (_) {
+  applyTheme('dark'); applyNavSide('left'); applyNavAnim('overlay');
+}
+
+function setDrawerOpen(open) {
+  state.drawerOpen = !!open;
+  document.body.classList.toggle('drawer-open', state.drawerOpen);
+  if ($drawer) $drawer.setAttribute('aria-hidden', String(!state.drawerOpen));
+  if ($menuToggle) $menuToggle.setAttribute('aria-expanded', String(state.drawerOpen));
+  if ($backdrop) $backdrop.hidden = !state.drawerOpen;
+}
+if ($menuToggle) $menuToggle.addEventListener('click', () => setDrawerOpen(!state.drawerOpen));
+if ($backdrop) $backdrop.addEventListener('click', () => setDrawerOpen(false));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.drawerOpen) setDrawerOpen(false); });
 
 // ---------- ตัวช่วย ----------
 function h(tag, attrs, ...kids) {
@@ -46,24 +80,93 @@ async function loadSession() {
   } catch (_) { /* ออฟไลน์: ใช้โหมดผู้เยี่ยมชม */ }
 }
 
-// ---------- เมนู ----------
+// ---------- เมนูด้านข้าง (Side Navigation) ----------
 function renderNav(route) {
-  const link = (href, text, key) => h('a', { href, 'aria-current': route === key ? 'page' : null }, text);
-  const items = [link('#/', 'เรื่องผีทั้งหมด', 'home'), link('#/plans', 'แพ็กเกจ', 'plans')];
+  state.currentRoute = route;
+  const link = (href, icon, text, key) => h('a', {
+    class: 'drawer-link',
+    href,
+    'aria-current': route === key ? 'page' : null,
+    onclick: () => setDrawerOpen(false)
+  }, h('span', { class: 'drawer-ico', 'aria-hidden': 'true' }, icon), h('span', {}, text));
+
+  const links = [
+    link('#/', '👻', 'เรื่องผีทั้งหมด', 'home'),
+    link('#/plans', '✨', 'แพ็กเกจ', 'plans')
+  ];
   if (state.user) {
-    items.push(
-      link('#/upload', '+ ลงคลิป', 'upload'),
-      link('#/profile', 'โปรไฟล์', 'profile'),
-      state.user.is_admin ? link('#/admin', 'แอดมิน', 'admin') : null,
-      h('span', { class: 'who', title: state.user.email || state.user.username }, state.user.email || state.user.username),
-      h('button', { type: 'button', onclick: logout }, 'ออกจากระบบ')
+    links.push(
+      link('#/upload', '🎬', '+ ลงคลิป', 'upload'),
+      link('#/profile', '👤', 'โปรไฟล์', 'profile'),
+      state.user.is_admin ? link('#/admin', '🛡️', 'แอดมิน', 'admin') : null
     );
   } else {
-    items.push(link('#/login', 'เข้าสู่ระบบ', 'login'));
+    links.push(link('#/login', '🔑', 'เข้าสู่ระบบ', 'login'));
   }
-  const themeBtn=h('button',{id:'theme-toggle',class:'theme-toggle',type:'button',onclick:toggleTheme,'aria-pressed':document.documentElement.dataset.theme==='light'},document.documentElement.dataset.theme==='light'?'☀️ โหมดสว่าง':'🌙 โหมดมืด');
-  items.push(themeBtn);
-  $nav.replaceChildren(...items.filter(Boolean));
+
+  const curSide = document.documentElement.dataset.navSide || 'left';
+  const curAnim = document.documentElement.dataset.navAnim || 'overlay';
+  const isLight = document.documentElement.dataset.theme === 'light';
+
+  const settingsBody = h('div', { class: 'drawer-settings-body', hidden: !state.settingsOpen },
+    h('div', { class: 'setting-group' },
+      h('span', { class: 'setting-label' }, 'ตำแหน่งเมนู'),
+      h('div', { class: 'setting-pills' },
+        h('button', { class: `pill-btn ${curSide === 'left' ? 'active' : ''}`, type: 'button', onclick: () => { applyNavSide('left'); renderNav(route); } }, '◀ มุมซ้าย'),
+        h('button', { class: `pill-btn ${curSide === 'right' ? 'active' : ''}`, type: 'button', onclick: () => { applyNavSide('right'); renderNav(route); } }, 'มุมขวา ▶')
+      )
+    ),
+    h('div', { class: 'setting-group' },
+      h('span', { class: 'setting-label' }, 'แอนิเมชันเมนู'),
+      h('div', { class: 'setting-pills col' },
+        ...NAV_ANIMS.map(([key, label]) => h('button', {
+          class: `pill-btn ${curAnim === key ? 'active' : ''}`,
+          type: 'button',
+          onclick: () => { applyNavAnim(key); renderNav(route); }
+        }, label))
+      )
+    ),
+    h('div', { class: 'setting-group' },
+      h('span', { class: 'setting-label' }, 'ธีมสี'),
+      h('button', { id: 'theme-toggle', class: 'pill-btn full', type: 'button', onclick: toggleTheme, 'aria-pressed': String(isLight) }, isLight ? '☀️ โหมดสว่าง' : '🌙 โหมดมืด')
+    )
+  );
+
+  const settingsToggle = h('button', {
+    class: 'drawer-link drawer-acc-btn',
+    type: 'button',
+    'aria-expanded': String(state.settingsOpen),
+    onclick: () => { state.settingsOpen = !state.settingsOpen; renderNav(route); }
+  },
+    h('span', { class: 'drawer-ico', 'aria-hidden': 'true' }, '⚙️'),
+    h('span', {}, 'ตั้งค่า'),
+    h('span', { class: 'drawer-caret', 'aria-hidden': 'true' }, state.settingsOpen ? '▾' : '▸')
+  );
+
+  const footer = state.user
+    ? h('div', { class: 'drawer-footer' },
+        h('div', { class: 'drawer-user' },
+          h('span', { class: 'drawer-avatar', 'aria-hidden': 'true' }, Array.from((state.user.email || state.user.username).trim())[0]?.toUpperCase() || 'ผ'),
+          h('div', { class: 'drawer-user-info' },
+            h('strong', {}, state.user.username),
+            h('span', { title: state.user.email || state.user.username }, state.user.email || state.user.username)
+          )
+        ),
+        h('button', { class: 'btn alt drawer-logout', type: 'button', onclick: () => { setDrawerOpen(false); logout(); } }, 'ออกจากระบบ')
+      )
+    : h('div', { class: 'drawer-footer' },
+        h('a', { class: 'btn drawer-logout', href: '#/login', onclick: () => setDrawerOpen(false) }, 'เข้าสู่ระบบ / สมัครสมาชิก')
+      );
+
+  $drawer.replaceChildren(
+    h('div', { class: 'drawer-head' },
+      h('a', { class: 'brand', href: '#/', onclick: () => setDrawerOpen(false) }, '👻 ห้อง', h('b', {}, 'เล่าผี')),
+      h('button', { class: 'drawer-close', type: 'button', 'aria-label': 'ปิดเมนู', onclick: () => setDrawerOpen(false) }, '✕')
+    ),
+    h('nav', { class: 'drawer-nav', 'aria-label': 'เมนูหลัก' }, ...links.filter(Boolean)),
+    h('div', { class: 'drawer-settings' }, settingsToggle, settingsBody),
+    footer
+  );
 }
 async function logout() {
   try { await api('/logout', { method: 'POST' }); } catch (_) {}
@@ -936,6 +1039,7 @@ async function viewUpload(preselectStoryId) {
 
 // ---------- เราท์เตอร์ ----------
 async function route() {
+  setDrawerOpen(false);
   if(paymentPollTimer){clearInterval(paymentPollTimer);paymentPollTimer=null;}
   keyHandler = null;
   if (onLeave) { const leave = onLeave; onLeave = null; leave(); }
