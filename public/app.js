@@ -112,26 +112,27 @@ function renderNav(route) {
 
   const settingsBody = h('div', { class: `drawer-settings-wrap ${state.settingsOpen ? 'open' : ''}` },
     h('div', { class: 'drawer-settings-body' },
-    h('div', { class: 'setting-group' },
+    h('div', { class: 'setting-group', style: '--si:0' },
       h('span', { class: 'setting-label' }, 'ตำแหน่งเมนู'),
       h('div', { class: 'setting-pills' },
-        h('button', { class: `pill-btn ${curSide === 'left' ? 'active' : ''}`, type: 'button', onclick: () => { applyNavSide('left'); renderNav(route); } }, '◀ มุมซ้าย'),
-        h('button', { class: `pill-btn ${curSide === 'right' ? 'active' : ''}`, type: 'button', onclick: () => { applyNavSide('right'); renderNav(route); } }, 'มุมขวา ▶')
+        h('button', { class: `pill-btn ${curSide === 'left' ? 'active' : ''}`, style: '--pi:0', type: 'button', onclick: () => { applyNavSide('left'); renderNav(route); } }, '◀ มุมซ้าย'),
+        h('button', { class: `pill-btn ${curSide === 'right' ? 'active' : ''}`, style: '--pi:1', type: 'button', onclick: () => { applyNavSide('right'); renderNav(route); } }, 'มุมขวา ▶')
       )
     ),
-    h('div', { class: 'setting-group' },
+    h('div', { class: 'setting-group', style: '--si:1' },
       h('span', { class: 'setting-label' }, 'แอนิเมชันเมนู'),
       h('div', { class: 'setting-pills col' },
-        ...NAV_ANIMS.map(([key, label]) => h('button', {
+        ...NAV_ANIMS.map(([key, label], i) => h('button', {
           class: `pill-btn ${curAnim === key ? 'active' : ''}`,
+          style: `--pi:${i + 2}`,
           type: 'button',
           onclick: () => { applyNavAnim(key); renderNav(route); }
         }, label))
       )
     ),
-    h('div', { class: 'setting-group' },
+    h('div', { class: 'setting-group', style: '--si:2' },
       h('span', { class: 'setting-label' }, 'ธีมสี'),
-      h('button', { id: 'theme-toggle', class: 'pill-btn full', type: 'button', onclick: toggleTheme, 'aria-pressed': String(isLight) }, isLight ? '☀️ โหมดสว่าง' : '🌙 โหมดมืด')
+      h('button', { id: 'theme-toggle', class: 'pill-btn full', style: '--pi:6', type: 'button', onclick: toggleTheme, 'aria-pressed': String(isLight) }, isLight ? '☀️ โหมดสว่าง' : '🌙 โหมดมืด')
     )
   ));
 

@@ -618,3 +618,36 @@ body.drawer-open .menu-toggle span:nth-child(3){transform:translateY(-7px) rotat
   pointer-events:none;
 }
 .card:hover .cover::before{left:125%}
+
+/* แอนิเมชันหมวดตั้งค่า + ส่วนท้ายบัญชีค่อยๆ โผล่ตอนกด 3 ขีดและตอนกางตั้งค่า */
+.drawer-acc-btn,.drawer-footer{
+  opacity:0;
+  transform:translateX(-14px);
+  transition:opacity .3s ease,transform .34s cubic-bezier(.22,1,.36,1),background .2s ease,color .2s ease,border-color .2s ease,box-shadow .24s ease;
+  transition-delay:0ms;
+}
+:root[data-nav-side="right"] .drawer-acc-btn,:root[data-nav-side="right"] .drawer-footer{transform:translateX(14px)}
+:root[data-nav-side] body.drawer-open .drawer-acc-btn{opacity:1;transform:translateX(0);transition-delay:210ms}
+:root[data-nav-side] body.drawer-open .drawer-footer{opacity:1;transform:translateX(0);transition-delay:270ms}
+
+.drawer-settings-wrap .setting-group,
+.drawer-settings-wrap .pill-btn{
+  opacity:0;
+  transform:translateY(10px);
+  transition:opacity .26s ease,transform .3s cubic-bezier(.22,1,.36,1),background .22s ease,color .2s ease,border-color .22s ease,box-shadow .24s ease;
+  transition-delay:0ms;
+}
+:root[data-nav-side] body.drawer-open .drawer-settings-wrap.open .setting-group{
+  opacity:1;
+  transform:translateY(0);
+  transition-delay:calc(var(--si, 0) * 65ms + 110ms);
+}
+:root[data-nav-side] body.drawer-open .drawer-settings-wrap.open .pill-btn{
+  opacity:1;
+  transform:translateY(0);
+  transition-delay:calc(var(--pi, 0) * 40ms + 130ms);
+}
+:root[data-nav-side] body.drawer-open .drawer-settings-wrap.open .pill-btn:hover{
+  transition-delay:0ms!important;
+  transform:translateY(-1px) scale(1.02);
+}
