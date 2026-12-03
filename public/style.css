@@ -431,6 +431,7 @@ nav a[aria-current=page]{border-color:rgba(255,190,174,.12);background:rgba(224,
 :root[data-theme="light"] .swipe-close{background:rgba(255,255,255,.88);color:#292431}
 
 /* แถบบนแบบมินิมอล + เมนูด้านข้าง (Left/Right + Overlay/Push/Reveal/Floating) */
+body.drawer-open{overflow:hidden}
 .top{justify-content:flex-start;gap:14px;flex-wrap:nowrap}
 :root[data-nav-side="right"] .top{flex-direction:row-reverse;justify-content:space-between}
 .menu-toggle{width:42px;height:42px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--ink);display:grid;place-content:center;gap:5px;cursor:pointer;flex:0 0 auto;transition:background .2s,border-color .2s,transform .15s}
@@ -448,24 +449,22 @@ body.drawer-open .menu-toggle span:nth-child(3){transform:translateY(-7px) rotat
 
 .drawer{position:fixed;top:0;bottom:0;left:0;width:min(84vw,300px);z-index:45;padding:16px 14px calc(16px + env(safe-area-inset-bottom));background:linear-gradient(170deg,rgba(25,20,34,.98),rgba(11,9,16,.99));border-right:1px solid var(--line);box-shadow:18px 0 50px rgba(0,0,0,.55);display:flex;flex-direction:column;gap:12px;overflow-y:auto;transform:translate3d(-105%,0,0);visibility:hidden;pointer-events:none;transition:transform .34s cubic-bezier(.22,1,.36,1),visibility .34s,box-shadow .34s}
 :root[data-nav-side="right"] .drawer{left:auto;right:0;border-right:0;border-left:1px solid var(--line);box-shadow:-18px 0 50px rgba(0,0,0,.55);transform:translate3d(105%,0,0)}
-body.drawer-open .drawer{transform:translate3d(0,0,0);visibility:visible;pointer-events:auto}
 
 /* Mode 4: Floating panel */
 :root[data-nav-anim="floating"] .drawer{top:12px;bottom:12px;left:12px;border-radius:24px;border:1px solid rgba(218,202,236,.18);box-shadow:0 24px 60px rgba(0,0,0,.62);transform:translate3d(-115%,0,0)}
 :root[data-nav-anim="floating"][data-nav-side="right"] .drawer{left:auto;right:12px;transform:translate3d(115%,0,0)}
-:root[data-nav-anim="floating"] body.drawer-open .drawer{transform:translate3d(0,0,0)}
+
+/* Open state: specificity higher than all closed states (Left, Right, Floating+Left, Floating+Right) */
+:root[data-nav-side] body.drawer-open .drawer,
+:root[data-nav-anim][data-nav-side] body.drawer-open .drawer{transform:translate3d(0,0,0);visibility:visible;pointer-events:auto}
 
 /* Mode 2: Push */
 :root[data-nav-anim="push"] body.drawer-open .page-shell{transform:translate3d(min(84vw,300px),0,0)}
 :root[data-nav-anim="push"][data-nav-side="right"] body.drawer-open .page-shell{transform:translate3d(calc(-1 * min(84vw,300px)),0,0)}
 
-/* Mode 3: Reveal */
-:root[data-nav-anim="reveal"] .drawer{z-index:0}
-:root[data-nav-anim="reveal"] .page-shell{background:inherit;z-index:2}
-:root[data-nav-anim="reveal"] body.drawer-open .drawer-backdrop{z-index:1}
+/* Mode 3: Reveal (page steps back smoothly while backdrop stays clickable to close) */
 :root[data-nav-anim="reveal"] body.drawer-open .page-shell{transform:translate3d(min(78vw,280px),0,0) scale(.91);border-radius:24px;overflow:hidden;box-shadow:-18px 0 50px rgba(0,0,0,.6)}
 :root[data-nav-anim="reveal"][data-nav-side="right"] body.drawer-open .page-shell{transform:translate3d(calc(-1 * min(78vw,280px)),0,0) scale(.91);box-shadow:18px 0 50px rgba(0,0,0,.6)}
-:root[data-nav-anim="reveal"] body.drawer-open .drawer{z-index:45}
 
 .drawer-head{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 10px;border-bottom:1px solid var(--line)}
 .drawer-close{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--muted);cursor:pointer;display:grid;place-items:center}
@@ -498,6 +497,7 @@ body.drawer-open .drawer{transform:translate3d(0,0,0);visibility:visible;pointer
 .drawer-logout{width:100%;text-align:center}
 
 :root[data-theme="light"] .drawer{background:linear-gradient(170deg,#fffdfa,#f3edf5);border-color:#dfd6e3;box-shadow:18px 0 44px rgba(45,30,55,.16)}
+:root[data-theme="light"][data-nav-side="right"] .drawer{box-shadow:-18px 0 44px rgba(45,30,55,.16)}
 :root[data-theme="light"] .drawer-link{color:#554b5e}
 :root[data-theme="light"] .drawer-link:hover{background:#eee7f0;color:#292431}
 :root[data-theme="light"] .drawer-link[aria-current=page]{background:#f5e5e3;border-color:#e8c4be;color:#7a2b23}
