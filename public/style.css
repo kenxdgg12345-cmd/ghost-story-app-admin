@@ -397,3 +397,35 @@ nav a[aria-current=page]{border-color:rgba(255,190,174,.12);background:rgba(224,
 
 .profile-upload-btn{margin-left:auto;white-space:nowrap}
 @media(max-width:600px){.profile-summary{flex-wrap:wrap}.profile-upload-btn{margin-left:0;width:100%;text-align:center}}
+
+/* หน้าต่างสุ่มเรื่องแบบ 1 Card Swipe */
+.swipe-overlay{position:fixed;inset:0;z-index:80;background:rgba(6,5,10,.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);display:grid;place-items:center;padding:18px;animation:fadein .2s ease}
+.swipe-modal{width:min(100%,410px);display:grid;gap:14px;justify-items:center}
+.swipe-head{width:100%;display:flex;align-items:center;justify-content:space-between;color:var(--ink)}
+.swipe-head strong{font:400 1.25rem var(--font-title)}
+.swipe-close{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--ink);font-size:1rem;cursor:pointer;display:grid;place-items:center;transition:background .2s,transform .15s}
+.swipe-close:hover{background:rgba(224,82,63,.25);transform:scale(1.06)}
+.swipe-stage{position:relative;width:100%;height:420px;perspective:1000px}
+.swipe-card{position:absolute;inset:0;border-radius:24px;border:1px solid rgba(218,202,236,.18);background:linear-gradient(160deg,rgba(32,26,42,.98),rgba(14,11,20,.98));box-shadow:0 22px 54px rgba(0,0,0,.48);overflow:hidden;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none;touch-action:none}
+.swipe-card.front{z-index:2;cursor:grab;will-change:transform}
+.swipe-card.front:active{cursor:grabbing}
+.swipe-card.back{z-index:1;transform:scale(.93) translateY(14px);opacity:.62;filter:brightness(.82);transition:transform .28s cubic-bezier(.22,1,.36,1),opacity .28s ease,filter .28s ease;pointer-events:none}
+.swipe-card.back.promote{transform:scale(1) translateY(0);opacity:1;filter:brightness(1)}
+.swipe-cover{position:relative;height:215px;overflow:hidden;background:linear-gradient(140deg,var(--tint),#0d0b12 80%)}
+.swipe-cover img{width:100%;height:100%;object-fit:cover;object-position:center 38%;pointer-events:none}
+.swipe-cover::after{content:"";position:absolute;inset:45% 0 0;background:linear-gradient(180deg,transparent,rgba(14,11,20,.94))}
+.swipe-emoji{position:absolute;left:16px;bottom:12px;z-index:1;font-size:1.7rem;filter:drop-shadow(0 2px 8px #000)}
+.swipe-stamp{position:absolute;top:18px;z-index:3;padding:6px 14px;border-radius:10px;font:700 1rem var(--font-ui);letter-spacing:.06em;opacity:0;pointer-events:none;border:2.5px solid;backdrop-filter:blur(6px)}
+.swipe-stamp.like{left:16px;color:#52e59a;border-color:#52e59a;background:rgba(20,60,40,.55);transform:rotate(-10deg)}
+.swipe-stamp.nope{right:16px;color:#ff8070;border-color:#ff8070;background:rgba(70,20,20,.55);transform:rotate(10deg)}
+.swipe-body{padding:16px 20px 18px;display:flex;flex-direction:column;gap:8px;flex:1}
+.swipe-body h3{margin:0;font:400 1.25rem var(--font-title);color:var(--ink)}
+.swipe-body p{margin:0;color:var(--muted);font-size:.94rem;line-height:1.6;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.swipe-hint{margin:0;font-size:.86rem;color:var(--muted);text-align:center}
+.swipe-actions{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.swipe-act{width:100%;text-align:center}
+:root[data-theme="light"] .swipe-overlay{background:rgba(30,22,38,.55)}
+:root[data-theme="light"] .swipe-card{background:linear-gradient(160deg,#fffdfa,#f4eff6);border-color:#ded4e2;box-shadow:0 20px 50px rgba(45,30,55,.22)}
+:root[data-theme="light"] .swipe-cover::after{background:linear-gradient(180deg,transparent,rgba(255,253,250,.85))}
+:root[data-theme="light"] .swipe-head,:root[data-theme="light"] .swipe-hint{color:#fff}
+:root[data-theme="light"] .swipe-close{background:rgba(255,255,255,.88);color:#292431}

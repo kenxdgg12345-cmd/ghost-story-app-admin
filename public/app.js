@@ -90,6 +90,145 @@ function storyCard(s) {
         pr ? h('span', { class: 'chip go' }, `ดูถึงตอนที่ ${pr.episode} · ${fmtTime(pr.position)}`) : null,
         state.library.favorites.includes(s.id) ? h('span', { class: 'fav-mark' }, '♥ เรื่องโปรด') : null)));
 }
+
+// ---------- สุ่มเรื่องแบบ Card Swipe ----------
+function openCardSwipe(stories) {
+  const deck = [...stories].sort(() => Math.random() - 0.5);
+  let idx = 0;
+
+  const overlay = h('div', { class: 'swipe-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'สุ่มเรื่องผี' });
+  const stage = h('div', { class: 'swipe-stage' });
+  const hint = h('p', { class: 'swipe-hint' }, 'ลากการ์ดไปทางขวาเพื่อดูเรื่องนี้ · ลากซ้ายเพื่อข้าม');
+
+  const close = () => {
+    document.removeEventListener('keydown', onKey);
+    overlay.remove();
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+    else if (e.key === 'ArrowLeft') triggerSwipe(-1);
+    else if (e.key === 'ArrowRight') triggerSwipe(1);
+  };
+  document.addEventListener('keydown', onKey);
+
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+
+  const skipBtn = h('button', { class: 'btn alt swipe-act', type: 'button', onclick: () => triggerSwipe(-1) }, '✕ ข้ามเรื่องนี้');
+  const watchBtn = h('button', { class: 'btn swipe-act', type: 'button', onclick: () => triggerSwipe(1) }, '▶ ดูเรื่องนี้');
+  const closeBtn = h('button', { class: 'swipe-close', type: 'button', 'aria-label': 'ปิดหน้าต่าง', onclick: close }, '✕');
+
+  let activeCard = null;
+  let busy = false;
+
+  function buildCard(s, isBack) {
+    const likeStamp = h('span', { class: 'swipe-stamp like' }, 'LIKE · ดูเลย');
+    const nopeStamp = h('span', { class: 'swipe-stamp nope' }, 'ข้าม');
+    const card = h('article', { class: `swipe-card ${isBack ? 'back' : 'front'}`, style: `--tint:${s.color}` },
+      h('div', { class: 'swipe-cover' },
+        s.poster ? h('img', { src: `/images/posters/${s.poster}`, alt: '', draggable: 'false' }) : null,
+        h('span', { class: 'swipe-emoji' }, s.emoji),
+        likeStamp,
+        nopeStamp
+      ),
+      h('div', { class: 'swipe-body' },
+        h('h3', {}, s.title),
+        h('p', {}, s.summary),
+        h('div', { class: 'meta' },
+          s.author_name ? h('span', { class: 'chip author-chip' }, `👤 ${s.author_name}`) : null,
+          h('span', { class: 'chip' }, `${s.episodes} ตอน`)
+        )
+      )
+    );
+    card._likeStamp = likeStamp;
+    card._nopeStamp = nopeStamp;
+    card._story = s;
+    return card;
+  }
+
+  function triggerSwipe(dir) {
+    if (busy || !activeCard) return;
+    busy = true;
+    const card = activeCard;
+    const s = card._story;
+    card.style.transition = 'transform .36s cubic-bezier(.22,1,.36,1), opacity .32s ease';
+    if (dir > 0) {
+      card._likeStamp.style.opacity = '1';
+      card._nopeStamp.style.opacity = '0';
+      card.style.transform = `translate3d(${window.innerWidth * 0.65}px, -24px, 0) rotate(18deg)`;
+      card.style.opacity = '0';
+      setTimeout(() => { close(); location.hash = `#/story/${s.id}`; }, 280);
+    } else {
+      card._nopeStamp.style.opacity = '1';
+      card._likeStamp.style.opacity = '0';
+      card.style.transform = `translate3d(-${window.innerWidth * 0.65}px, 18px, 0) rotate(-18deg)`;
+      card.style.opacity = '0';
+      const back = stage.querySelector('.swipe-card.back');
+      if (back) back.classList.add('promote');
+      setTimeout(() => { idx = (idx + 1) % deck.length; busy = false; renderDeck(); }, 280);
+    }
+  }
+
+  function attachDrag(card) {
+    let startX = 0, startY = 0, dx = 0, dy = 0, dragging = false;
+    card.addEventListener('pointerdown', (e) => {
+      if (busy) return;
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      dx = 0; dy = 0;
+      card.style.transition = 'none';
+      card.setPointerCapture(e.pointerId);
+    });
+    card.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      dx = e.clientX - startX;
+      dy = (e.clientY - startY) * 0.25;
+      const rot = Math.max(-20, Math.min(20, dx * 0.06));
+      card.style.transform = `translate3d(${dx}px, ${dy}px, 0) rotate(${rot}deg)`;
+      const strength = Math.min(1, Math.abs(dx) / 95);
+      card._likeStamp.style.opacity = dx > 12 ? String(strength) : '0';
+      card._nopeStamp.style.opacity = dx < -12 ? String(strength) : '0';
+    });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      if (dx > 95) triggerSwipe(1);
+      else if (dx < -95) triggerSwipe(-1);
+      else {
+        card.style.transition = 'transform .32s cubic-bezier(.22,1,.36,1)';
+        card.style.transform = 'translate3d(0,0,0) rotate(0deg)';
+        card._likeStamp.style.opacity = '0';
+        card._nopeStamp.style.opacity = '0';
+      }
+    };
+    card.addEventListener('pointerup', endDrag);
+    card.addEventListener('pointercancel', endDrag);
+  }
+
+  function renderDeck() {
+    const cur = deck[idx];
+    const next = deck.length > 1 ? deck[(idx + 1) % deck.length] : null;
+    const cards = [];
+    if (next) cards.push(buildCard(next, true));
+    const front = buildCard(cur, false);
+    attachDrag(front);
+    activeCard = front;
+    cards.push(front);
+    stage.replaceChildren(...cards);
+  }
+
+  overlay.append(
+    h('div', { class: 'swipe-modal' },
+      h('div', { class: 'swipe-head' }, h('strong', {}, '🎲 สุ่มเรื่องผีให้ฉัน'), closeBtn),
+      stage,
+      hint,
+      h('div', { class: 'swipe-actions' }, skipBtn, watchBtn)
+    )
+  );
+  renderDeck();
+  document.body.append(overlay);
+}
+
 async function viewHome() {
   const rnd = h('button', { class: 'btn', type: 'button', disabled: true }, '🎲 สุ่มเรื่องให้ฉัน');
   $app.replaceChildren(
@@ -104,7 +243,7 @@ async function viewHome() {
     const available = stories.filter(s => !s.locked);
     const locked = stories.filter(s => s.locked);
     rnd.disabled = !available.length;
-    rnd.onclick = () => { if (!available.length) return; location.hash = `#/story/${available[Math.floor(Math.random() * available.length)].id}`; };
+    rnd.onclick = () => { if (!available.length) return; openCardSwipe(available); };
     let category = 'available';
     const grid = h('div', { class: 'grid' });
     const empty = h('div', { class: 'empty' });
