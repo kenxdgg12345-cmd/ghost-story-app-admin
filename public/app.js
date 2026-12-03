@@ -83,12 +83,14 @@ async function loadSession() {
 // ---------- เมนูด้านข้าง (Side Navigation) ----------
 function renderNav(route) {
   state.currentRoute = route;
+  let linkIdx = 0;
   const link = (href, icon, text, key) => h('a', {
     class: 'drawer-link',
+    style: `--i:${linkIdx++}`,
     href,
     'aria-current': route === key ? 'page' : null,
     onclick: () => setDrawerOpen(false)
-  }, h('span', { class: 'drawer-ico', 'aria-hidden': 'true' }, icon), h('span', {}, text));
+  }, h('span', { class: 'drawer-ico', 'aria-hidden': 'true' }, icon), h('span', { class: 'drawer-txt' }, text));
 
   const links = [
     link('#/', '👻', 'เรื่องผีทั้งหมด', 'home'),
@@ -108,7 +110,8 @@ function renderNav(route) {
   const curAnim = document.documentElement.dataset.navAnim || 'overlay';
   const isLight = document.documentElement.dataset.theme === 'light';
 
-  const settingsBody = h('div', { class: 'drawer-settings-body', hidden: !state.settingsOpen },
+  const settingsBody = h('div', { class: `drawer-settings-wrap ${state.settingsOpen ? 'open' : ''}` },
+    h('div', { class: 'drawer-settings-body' },
     h('div', { class: 'setting-group' },
       h('span', { class: 'setting-label' }, 'ตำแหน่งเมนู'),
       h('div', { class: 'setting-pills' },
@@ -130,7 +133,7 @@ function renderNav(route) {
       h('span', { class: 'setting-label' }, 'ธีมสี'),
       h('button', { id: 'theme-toggle', class: 'pill-btn full', type: 'button', onclick: toggleTheme, 'aria-pressed': String(isLight) }, isLight ? '☀️ โหมดสว่าง' : '🌙 โหมดมืด')
     )
-  );
+  ));
 
   const settingsToggle = h('button', {
     class: 'drawer-link drawer-acc-btn',
@@ -140,7 +143,7 @@ function renderNav(route) {
   },
     h('span', { class: 'drawer-ico', 'aria-hidden': 'true' }, '⚙️'),
     h('span', {}, 'ตั้งค่า'),
-    h('span', { class: 'drawer-caret', 'aria-hidden': 'true' }, state.settingsOpen ? '▾' : '▸')
+    h('span', { class: `drawer-caret ${state.settingsOpen ? 'open' : ''}`, 'aria-hidden': 'true' }, '▸')
   );
 
   const footer = state.user
@@ -500,7 +503,7 @@ async function viewAdmin() {
   await renderAdminReleaseDays(panel);
 }
 async function viewPlans() {
- if(!state.user){$app.replaceChildren(h('h1',{},'แพ็กเกจดูล่วงหน้า'),h('p',{},'เข้าสู่ระบบก่อนเลือกแพ็ก'),h('a',{href:'#/login'},'เข้าสู่ระบบ'));return;}
+ if(!state.user){$app.replaceChildren(h('h1',{},'แพ็กเกจดูล่วงหน้า'),h('p',{},'เข้าสู่ระบบก่อนเลือกแพ็ก'),h('a',{class:'btn',href:'#/login'},'เข้าสู่ระบบ'));return;}
  let data; try { data=await api('/plans'); } catch(e){$app.replaceChildren(h('p',{},e.message));return;}
  const currentName=data.plan===2?'ดูล่วงหน้า + ภาพเคลื่อนไหว':data.plan===1?'ดูล่วงหน้า':'ยังไม่มีแพ็ก';
  const status=h('div',{class:'plan-current'},h('span',{},'แพ็กปัจจุบัน'),h('strong',{},currentName));
