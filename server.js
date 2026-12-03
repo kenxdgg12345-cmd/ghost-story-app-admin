@@ -104,6 +104,7 @@ const storyColumns = new Set(db.pragma('table_info(stories)').map((column) => co
 if (!storyColumns.has('published_at')) db.exec("ALTER TABLE stories ADD COLUMN published_at TEXT NOT NULL DEFAULT (datetime('now'))");
 if (!storyColumns.has('poster')) db.exec('ALTER TABLE stories ADD COLUMN poster TEXT');
 if (!storyColumns.has('release_days')) db.exec('ALTER TABLE stories ADD COLUMN release_days INTEGER NOT NULL DEFAULT 0');
+if (!storyColumns.has('author_id')) db.exec('ALTER TABLE stories ADD COLUMN author_id INTEGER REFERENCES users(id) ON DELETE SET NULL');
 db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(email COLLATE NOCASE) WHERE email IS NOT NULL;
   CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique ON users(google_sub) WHERE google_sub IS NOT NULL;
@@ -111,6 +112,9 @@ db.exec(`
 
 // เพิ่มเรื่อง/ตอนจาก catalog.js (ข้ามเรื่องที่มีชื่อซ้ำอยู่แล้ว)
 const VIDEO_DIR = path.join(__dirname, 'videos');
+const POSTER_DIR = path.join(__dirname, 'public', 'images', 'posters');
+fs.mkdirSync(VIDEO_DIR, { recursive: true });
+fs.mkdirSync(POSTER_DIR, { recursive: true });
 const addStory = db.prepare('INSERT INTO stories (title,summary,emoji,age,color,poster,release_days) VALUES (?,?,?,?,?,?,?)');
 const addEpisode = db.prepare('INSERT INTO episodes (story_id,ep_no,title,video_file,duration) VALUES (?,?,?,?,?)');
 db.transaction(() => {
@@ -298,17 +302,184 @@ function storyAccess(story, user) {
   const elapsed = Math.floor((Date.now() - Date.parse(story.published_at + 'Z')) / 86400000);
   return storyReleaseDays(story) === 0 || (user && user.plan >= 1) || elapsed >= storyReleaseDays(story);
 }
+const UPLOADED_VIDEO_RE = /^u-\d+-\d+-[a-f0-9]+\.(mp4|webm|mov)$/;
+const UPLOADED_POSTER_RE = /^u-\d+-\d+-[a-f0-9]+\.(jpg|png|webp)$/;
+const canManageStory = (story, user) => !!(user && (user.is_admin || (story.author_id && story.author_id === user.id)));
+const safeUnlink = (dir, name, re) => {
+  if (!name || !re.test(name)) return;
+  try { fs.unlinkSync(path.join(dir, path.basename(name))); } catch (_) {}
+};
+
+function streamUpload(req, res, { dir, maxBytes, mimeMap, invalidMsg }) {
+  const ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const ext = mimeMap[ct];
+  if (!ext) return res.status(400).json({ error: invalidMsg });
+  const filename = `u-${req.user.id}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
+  const dest = path.join(dir, filename);
+  const out = fs.createWriteStream(dest);
+  let bytes = 0, done = false;
+  const fail = (status, msg) => {
+    if (done) return;
+    done = true;
+    out.destroy();
+    try { fs.unlinkSync(dest); } catch (_) {}
+    if (!res.headersSent) res.status(status).json({ error: msg });
+  };
+  req.on('data', (chunk) => {
+    bytes += chunk.length;
+    if (bytes > maxBytes) {
+      req.destroy();
+      fail(413, `ไฟล์ใหญ่เกินกำหนด (สูงสุด ${Math.round(maxBytes / 1024 / 1024)} MB)`);
+    }
+  });
+  req.on('aborted', () => fail(400, 'ยกเลิกการอัปโหลด'));
+  req.on('error', () => fail(400, 'รับไฟล์ไม่สำเร็จ'));
+  out.on('error', () => fail(500, 'บันทึกไฟล์ไม่สำเร็จ'));
+  out.on('finish', () => {
+    if (done) return;
+    if (bytes === 0) return fail(400, 'ไม่พบข้อมูลไฟล์');
+    done = true;
+    res.status(201).json({ file: filename, bytes });
+  });
+  req.pipe(out);
+}
+
+app.post('/api/uploads/video', need, (req, res) => {
+  streamUpload(req, res, {
+    dir: VIDEO_DIR,
+    maxBytes: 100 * 1024 * 1024,
+    mimeMap: { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' },
+    invalidMsg: 'รองรับเฉพาะไฟล์วิดีโอ .mp4, .webm หรือ .mov'
+  });
+});
+
+app.post('/api/uploads/poster', need, (req, res) => {
+  streamUpload(req, res, {
+    dir: POSTER_DIR,
+    maxBytes: 5 * 1024 * 1024,
+    mimeMap: { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' },
+    invalidMsg: 'รองรับเฉพาะรูปปก .jpg, .png หรือ .webp'
+  });
+});
+
+function formatStoryMeta(s, user) {
+  const authorName = (s.author_display_name && String(s.author_display_name).trim()) || (s.author_email && String(s.author_username || '').startsWith('google_') ? s.author_email : s.author_username) || null;
+  const authorIsAdmin = isAdminEmail(s.author_email);
+  const { author_display_name, author_username, author_email, ...rest } = s;
+  return {
+    ...rest,
+    author_name: authorName,
+    author_is_admin: authorIsAdmin,
+    can_manage: canManageStory(s, user),
+    releaseDays: storyReleaseDays(s),
+    locked: !storyAccess(s, user)
+  };
+}
+
 app.get('/api/stories', (req, res) => {
-  const stories = db.prepare(`SELECT s.id,s.title,s.summary,s.emoji,s.color,s.poster,s.published_at,s.release_days,
-    (SELECT COUNT(*) FROM episodes e WHERE e.story_id=s.id) AS episodes FROM stories s ORDER BY s.id`).all();
-  res.json(stories.map(s => ({...s, releaseDays:storyReleaseDays(s), locked:!storyAccess(s,req.user)})));
+  const stories = db.prepare(`SELECT s.id,s.title,s.summary,s.emoji,s.color,s.poster,s.published_at,s.release_days,s.author_id,
+    u.username AS author_username, u.email AS author_email, p.display_name AS author_display_name,
+    (SELECT COUNT(*) FROM episodes e WHERE e.story_id=s.id) AS episodes
+    FROM stories s
+    LEFT JOIN users u ON u.id=s.author_id
+    LEFT JOIN user_profiles p ON p.user_id=s.author_id
+    ORDER BY s.id DESC`).all();
+  res.json(stories.map(s => formatStoryMeta(s, req.user)));
 });
 app.get('/api/stories/:id', (req, res) => {
-  const s = db.prepare('SELECT id,title,summary,emoji,color,poster,published_at,release_days FROM stories WHERE id=?').get(req.params.id);
+  const s = db.prepare(`SELECT s.id,s.title,s.summary,s.emoji,s.color,s.poster,s.published_at,s.release_days,s.author_id,
+    u.username AS author_username, u.email AS author_email, p.display_name AS author_display_name
+    FROM stories s
+    LEFT JOIN users u ON u.id=s.author_id
+    LEFT JOIN user_profiles p ON p.user_id=s.author_id
+    WHERE s.id=?`).get(req.params.id);
   if (!s) return res.status(404).json({error:'ไม่พบเรื่องผีเรื่องนี้'});
   if (!storyAccess(s,req.user)) return res.status(403).json({error:'เรื่องนี้ยังดูฟรีไม่ได้ ต้องซื้อแพ็กดูล่วงหน้า หรือรอให้ครบกำหนด'});
-  s.episodes=db.prepare('SELECT ep_no,title,duration FROM episodes WHERE story_id=? ORDER BY ep_no').all(s.id);
-  res.json(s);
+  const out = formatStoryMeta(s, req.user);
+  out.episodes=db.prepare('SELECT ep_no,title,duration FROM episodes WHERE story_id=? ORDER BY ep_no').all(s.id);
+  res.json(out);
+});
+
+app.post('/api/stories', need, (req, res) => {
+  const b = req.body || {};
+  const title = String(b.title || '').trim();
+  const summary = String(b.summary || '').trim() || 'คลิปเรื่องผีจากสมาชิก';
+  const emoji = String(b.emoji || '👻').trim().slice(0, 8) || '👻';
+  const color = /^#[0-9a-fA-F]{6}$/.test(String(b.color || '')) ? String(b.color) : '#3a1d2e';
+  const poster = b.poster ? String(b.poster).trim() : null;
+  const epTitle = String(b.epTitle || '').trim() || 'ตอนที่ 1';
+  const videoFile = String(b.videoFile || '').trim();
+  const duration = Math.max(1, Math.min(7200, Math.round(Number(b.duration) || 60)));
+
+  if (!title || title.length > 120) return res.status(400).json({ error: 'กรุณากรอกชื่อเรื่อง (1–120 ตัวอักษร)' });
+  if (summary.length > 400) return res.status(400).json({ error: 'คำอธิบายต้องไม่เกิน 400 ตัวอักษร' });
+  if (epTitle.length > 120) return res.status(400).json({ error: 'ชื่อตอนต้องไม่เกิน 120 ตัวอักษร' });
+  if (!UPLOADED_VIDEO_RE.test(videoFile) || !fs.existsSync(path.join(VIDEO_DIR, videoFile))) {
+    return res.status(400).json({ error: 'กรุณาอัปโหลดไฟล์วิดีโอก่อน' });
+  }
+  if (poster && (!UPLOADED_POSTER_RE.test(poster) || !fs.existsSync(path.join(POSTER_DIR, poster)))) {
+    return res.status(400).json({ error: 'ไฟล์รูปปกไม่ถูกต้อง' });
+  }
+
+  let storyId;
+  db.transaction(() => {
+    storyId = db.prepare('INSERT INTO stories (title,summary,emoji,age,color,poster,release_days,author_id) VALUES (?,?,?,?,?,?,0,?)')
+      .run(title, summary, emoji, '', color, poster, req.user.id).lastInsertRowid;
+    db.prepare('INSERT INTO episodes (story_id,ep_no,title,video_file,duration) VALUES (?,1,?,?,?)')
+      .run(storyId, epTitle, videoFile, duration);
+  })();
+  res.status(201).json({ id: Number(storyId) });
+});
+
+app.post('/api/stories/:id/episodes', need, (req, res) => {
+  const storyId = Number(req.params.id);
+  const s = db.prepare('SELECT id,author_id FROM stories WHERE id=?').get(storyId);
+  if (!s) return res.status(404).json({ error: 'ไม่พบเรื่องผีเรื่องนี้' });
+  if (!canManageStory(s, req.user)) return res.status(403).json({ error: 'คุณไม่มีสิทธิ์เพิ่มตอนในเรื่องนี้' });
+
+  const b = req.body || {};
+  const videoFile = String(b.videoFile || '').trim();
+  const duration = Math.max(1, Math.min(7200, Math.round(Number(b.duration) || 60)));
+  if (!UPLOADED_VIDEO_RE.test(videoFile) || !fs.existsSync(path.join(VIDEO_DIR, videoFile))) {
+    return res.status(400).json({ error: 'กรุณาอัปโหลดไฟล์วิดีโอก่อน' });
+  }
+  const nextNo = (db.prepare('SELECT MAX(ep_no) AS m FROM episodes WHERE story_id=?').get(storyId)?.m || 0) + 1;
+  const epTitle = String(b.title || '').trim() || `ตอนที่ ${nextNo}`;
+  if (epTitle.length > 120) return res.status(400).json({ error: 'ชื่อตอนต้องไม่เกิน 120 ตัวอักษร' });
+
+  db.prepare('INSERT INTO episodes (story_id,ep_no,title,video_file,duration) VALUES (?,?,?,?,?)')
+    .run(storyId, nextNo, epTitle, videoFile, duration);
+  res.status(201).json({ story_id: storyId, ep_no: nextNo, title: epTitle, duration });
+});
+
+app.delete('/api/stories/:id', need, (req, res) => {
+  const storyId = Number(req.params.id);
+  const s = db.prepare('SELECT id,author_id,poster FROM stories WHERE id=?').get(storyId);
+  if (!s) return res.status(404).json({ error: 'ไม่พบเรื่องผีเรื่องนี้' });
+  if (!canManageStory(s, req.user)) return res.status(403).json({ error: 'คุณไม่มีสิทธิ์ลบเรื่องนี้' });
+
+  const eps = db.prepare('SELECT video_file FROM episodes WHERE story_id=?').all(storyId);
+  db.prepare('DELETE FROM stories WHERE id=?').run(storyId);
+  eps.forEach((e) => safeUnlink(VIDEO_DIR, e.video_file, UPLOADED_VIDEO_RE));
+  safeUnlink(POSTER_DIR, s.poster, UPLOADED_POSTER_RE);
+  res.json({ ok: true });
+});
+
+app.delete('/api/stories/:id/episodes/:ep', need, (req, res) => {
+  const storyId = Number(req.params.id);
+  const epNo = Number(req.params.ep);
+  const s = db.prepare('SELECT id,author_id FROM stories WHERE id=?').get(storyId);
+  if (!s) return res.status(404).json({ error: 'ไม่พบเรื่องผีเรื่องนี้' });
+  if (!canManageStory(s, req.user)) return res.status(403).json({ error: 'คุณไม่มีสิทธิ์ลบตอนนี้' });
+
+  const count = db.prepare('SELECT COUNT(*) AS c FROM episodes WHERE story_id=?').get(storyId).c;
+  if (count <= 1) return res.status(400).json({ error: 'เรื่องนี้เหลือตอนเดียว หากต้องการลบให้กดลบทั้งเรื่องแทน' });
+  const ep = db.prepare('SELECT video_file FROM episodes WHERE story_id=? AND ep_no=?').get(storyId, epNo);
+  if (!ep) return res.status(404).json({ error: 'ไม่พบตอนนี้' });
+
+  db.prepare('DELETE FROM episodes WHERE story_id=? AND ep_no=?').run(storyId, epNo);
+  safeUnlink(VIDEO_DIR, ep.video_file, UPLOADED_VIDEO_RE);
+  res.json({ ok: true });
 });
 // ส่งไฟล์คลิป (รองรับ Range เพื่อกรอ/เล่นต่อ) และตรวจสิทธิ์เหมือนหน้ารายละเอียดเรื่อง
 app.get('/api/stories/:id/episodes/:ep/video', (req, res) => {

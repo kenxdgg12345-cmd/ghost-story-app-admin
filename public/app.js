@@ -52,6 +52,7 @@ function renderNav(route) {
   const items = [link('#/', 'เรื่องผีทั้งหมด', 'home'), link('#/plans', 'แพ็กเกจ', 'plans')];
   if (state.user) {
     items.push(
+      link('#/upload', '+ ลงคลิป', 'upload'),
       link('#/profile', 'โปรไฟล์', 'profile'),
       state.user.is_admin ? link('#/admin', 'แอดมิน', 'admin') : null,
       h('span', { class: 'who', title: state.user.email || state.user.username }, state.user.email || state.user.username),
@@ -84,6 +85,7 @@ function storyCard(s) {
       h('h2', {}, s.title),
       h('p', {}, s.summary),
       h('div', { class: 'meta' },
+        s.author_name ? h('span', { class: 'chip author-chip' }, `👤 ${s.author_name}${s.author_is_admin ? ' · แอดมิน' : ''}`) : null,
         s.locked ? h('span', { class: 'chip' }, `🔒 ดูฟรีใน ${s.releaseDays} วัน · ดูแพ็กเกจ`) : null, h('span', { class: 'chip' }, `${s.episodes} ตอน`),
         pr ? h('span', { class: 'chip go' }, `ดูถึงตอนที่ ${pr.episode} · ${fmtTime(pr.position)}`) : null,
         state.library.favorites.includes(s.id) ? h('span', { class: 'fav-mark' }, '♥ เรื่องโปรด') : null)));
@@ -336,9 +338,32 @@ async function viewStory(id) {
   }
   function flush() { if (dirty && video.currentTime > 0 && !video.ended) save(video.currentTime); dirty = false; }
 
+  async function deleteEpisode(e) {
+    if (!confirm(`ต้องการลบ "${epTitle(e)}" ใช่ไหม?`)) return;
+    try {
+      await api(`/stories/${s.id}/episodes/${e.ep_no}`, { method: 'DELETE' });
+      toast('ลบตอนเรียบร้อยแล้ว');
+      await viewStory(s.id);
+    } catch (err) { toast(isOffline(err) ? offlineMsg : err.message); }
+  }
+  async function deleteStory() {
+    if (!confirm(`ต้องการลบเรื่อง "${s.title}" และคลิปทุกตอนในเรื่องนี้ใช่ไหม?`)) return;
+    try {
+      await api(`/stories/${s.id}`, { method: 'DELETE' });
+      toast('ลบเรื่องเรียบร้อยแล้ว');
+      location.hash = '#/';
+    } catch (err) { toast(isOffline(err) ? offlineMsg : err.message); }
+  }
+
   function paintList() {
-    list.replaceChildren(...eps.map((e) => h('button', { class: `ep ${e.ep_no === cur ? 'on' : ''}`, type: 'button', 'aria-current': e.ep_no === cur ? 'true' : null, onclick: () => play(e.ep_no, 0, true) },
-      h('b', {}, epTitle(e)), h('span', {}, fmtTime(e.duration)))));
+    list.replaceChildren(...eps.map((e) => {
+      const btn = h('button', { class: `ep ${e.ep_no === cur ? 'on' : ''}`, type: 'button', 'aria-current': e.ep_no === cur ? 'true' : null, onclick: () => play(e.ep_no, 0, true) },
+        h('b', {}, epTitle(e)), h('span', {}, fmtTime(e.duration)));
+      if (!s.can_manage || eps.length <= 1) return btn;
+      return h('div', { class: 'ep-row' },
+        btn,
+        h('button', { class: 'btn danger ep-del', type: 'button', title: 'ลบตอนนี้', onclick: () => deleteEpisode(e) }, 'ลบ'));
+    }));
     const i = idxOf(cur);
     now.textContent = `${epTitle(eps[i])} · ตอน ${i + 1} จาก ${eps.length}`;
     prev.disabled = i === 0; next.disabled = i === eps.length - 1;
@@ -378,8 +403,17 @@ async function viewStory(id) {
     video.pause(); video.removeAttribute('src'); video.load();
   };
 
+  const authorBar = (s.author_name || s.can_manage) ? h('div', { class: 'story-meta-bar' },
+    s.author_name ? h('span', { class: 'author-pill' }, `👤 ลงคลิปโดย ${s.author_name}${s.author_is_admin ? ' (แอดมิน)' : ''}`) : h('span', { class: 'author-pill' }, '👻 เรื่องผีจากห้องเล่าผี'),
+    s.can_manage ? h('div', { class: 'manage-actions' },
+      h('a', { class: 'btn alt manage-btn', href: `#/upload/${s.id}` }, '+ เพิ่มตอน'),
+      h('button', { class: 'btn danger manage-btn', type: 'button', onclick: deleteStory }, 'ลบเรื่องนี้')
+    ) : null
+  ) : null;
+
   $app.replaceChildren(
     h('div', { class: 'reader-bar' }, h('a', { href: '#/' }, '‹ กลับ'), h('strong', {}, s.title), favBtn),
+    authorBar,
     h('section', { class: 'player', style: `--tint:${s.color}`, 'aria-label': s.title }, video),
     errEl, now,
     h('div', { class: 'pager' }, prev, next),
@@ -466,18 +500,298 @@ async function setupGoogleAuth(container, status) {
   }
 }
 
+// ---------- ลงคลิป / เพิ่มตอน ----------
+function uploadBinary(url, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100));
+    };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new Error(data.error || 'อัปโหลดไฟล์ไม่สำเร็จ'));
+    };
+    xhr.onerror = () => reject(new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'));
+    xhr.send(file);
+  });
+}
+
+function readVideoDuration(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    v.preload = 'metadata';
+    v.onloadedmetadata = () => {
+      const d = Number.isFinite(v.duration) && v.duration > 0 ? Math.round(v.duration) : 60;
+      URL.revokeObjectURL(url);
+      resolve(d);
+    };
+    v.onerror = () => { URL.revokeObjectURL(url); resolve(60); };
+    v.src = url;
+  });
+}
+
+async function viewUpload(preselectStoryId) {
+  if (!state.user) {
+    toast('เข้าสู่ระบบก่อนจึงจะลงคลิปได้');
+    location.hash = '#/login';
+    return;
+  }
+  const who = state.user.email || state.user.username;
+  $app.replaceChildren(h('p', { class: 'lead' }, 'กำลังเปิดหน้าลงคลิป…'));
+
+  let stories = [];
+  try { stories = await api('/stories'); }
+  catch (e) { $app.replaceChildren(h('div', { class: 'empty' }, isOffline(e) ? offlineMsg : e.message)); return; }
+
+  const manageable = stories.filter((s) => s.can_manage);
+  let tab = preselectStoryId && manageable.some((s) => String(s.id) === String(preselectStoryId)) ? 'episode' : 'new';
+  let previewUrls = [];
+  onLeave = () => { previewUrls.forEach((u) => URL.revokeObjectURL(u)); previewUrls = []; };
+
+  const content = h('div', { class: 'upload-body' });
+  const newTabBtn = h('button', { class: 'story-tab', type: 'button', onclick: () => setTab('new') }, '✨ สร้างเรื่องผีใหม่');
+  const epTabBtn = h('button', { class: 'story-tab', type: 'button', onclick: () => setTab('episode') }, `➕ เพิ่มตอน / จัดการเรื่อง (${manageable.length})`);
+
+  function makeProgress() {
+    const bar = h('i');
+    const txt = h('span', {}, '0%');
+    const wrap = h('div', { class: 'upload-progress', hidden: true }, h('div', { class: 'upload-progress-track' }, bar), txt);
+    return {
+      el: wrap,
+      set(pct, label) {
+        wrap.hidden = false;
+        bar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
+        txt.textContent = label || `${pct}%`;
+      },
+      hide() { wrap.hidden = true; bar.style.width = '0%'; }
+    };
+  }
+
+  function renderNewStoryForm() {
+    let selectedVideo = null, selectedPoster = null, detectedDur = 60;
+    const titleIn = h('input', { name: 'title', required: true, maxlength: 120, placeholder: 'เช่น บ้านร้างท้ายซอย' });
+    const summaryIn = h('textarea', { name: 'summary', rows: 3, maxlength: 400, placeholder: 'เล่าเกริ่นสั้นๆ ให้น่าติดตาม… (ไม่ใส่ก็ได้)' });
+    const epTitleIn = h('input', { name: 'epTitle', maxlength: 120, value: 'ตอนที่ 1', placeholder: 'ตอนที่ 1' });
+    const colorIn = h('input', { type: 'color', value: '#3a1d2e', class: 'color-pick' });
+    const videoPreview = h('video', { class: 'upload-video-preview', controls: true, playsinline: true, hidden: true });
+    const videoInfo = h('p', { class: 'hint' }, 'รองรับ .mp4, .webm, .mov (สูงสุด 100 MB)');
+    const posterPreview = h('img', { class: 'upload-poster-preview', alt: 'ตัวอย่างรูปปก', hidden: true });
+    const err = h('p', { class: 'err', role: 'alert' });
+    const prog = makeProgress();
+    const submitBtn = h('button', { class: 'btn', type: 'submit' }, 'เผยแพร่เรื่องผี');
+
+    const videoIn = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime', required: true });
+    videoIn.onchange = async () => {
+      const f = videoIn.files && videoIn.files[0];
+      selectedVideo = f || null;
+      if (!f) { videoPreview.hidden = true; return; }
+      const u = URL.createObjectURL(f);
+      previewUrls.push(u);
+      videoPreview.src = u;
+      videoPreview.hidden = false;
+      detectedDur = await readVideoDuration(f);
+      videoInfo.textContent = `${f.name} · ${(f.size / 1024 / 1024).toFixed(1)} MB · ยาว ${fmtTime(detectedDur)}`;
+    };
+
+    const posterIn = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
+    posterIn.onchange = () => {
+      const f = posterIn.files && posterIn.files[0];
+      selectedPoster = f || null;
+      if (!f) { posterPreview.hidden = true; return; }
+      const u = URL.createObjectURL(f);
+      previewUrls.push(u);
+      posterPreview.src = u;
+      posterPreview.hidden = false;
+    };
+
+    const form = h('form', {
+      class: 'form upload-card',
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        err.textContent = '';
+        if (!selectedVideo) { err.textContent = 'กรุณาเลือกไฟล์วิดีโอ'; return; }
+        submitBtn.disabled = true;
+        try {
+          let posterFile = null;
+          if (selectedPoster) {
+            prog.set(10, 'กำลังอัปโหลดรูปปก…');
+            const pRes = await uploadBinary('/api/uploads/poster', selectedPoster);
+            posterFile = pRes.file;
+          }
+          prog.set(0, 'กำลังอัปโหลดวิดีโอ 0%');
+          const vRes = await uploadBinary('/api/uploads/video', selectedVideo, (pct) => {
+            prog.set(pct, pct < 100 ? `กำลังอัปโหลดวิดีโอ ${pct}%` : 'กำลังบันทึกเรื่อง…');
+          });
+          const created = await api('/stories', {
+            method: 'POST',
+            body: {
+              title: titleIn.value.trim(),
+              summary: summaryIn.value.trim(),
+              color: colorIn.value,
+              poster: posterFile,
+              epTitle: epTitleIn.value.trim() || 'ตอนที่ 1',
+              videoFile: vRes.file,
+              duration: detectedDur
+            }
+          });
+          toast('ลงคลิปเรื่องใหม่เรียบร้อยแล้ว!');
+          location.hash = `#/story/${created.id}`;
+        } catch (e) {
+          prog.hide();
+          err.textContent = isOffline(e) ? offlineMsg : e.message;
+        } finally {
+          submitBtn.disabled = false;
+        }
+      }
+    },
+      h('label', {}, 'ชื่อเรื่องผี *', titleIn),
+      h('label', {}, 'คำอธิบายสั้นๆ', summaryIn),
+      h('div', { class: 'upload-row' },
+        h('label', {}, 'ชื่อตอนแรก', epTitleIn),
+        h('label', {}, 'สีพื้นหลังการ์ด', colorIn)),
+      h('label', {}, 'ไฟล์วิดีโอตอนที่ 1 *', videoIn, videoInfo, videoPreview),
+      h('label', {}, 'รูปปกเรื่อง (ไม่ใส่ก็ได้)', posterIn, h('p', { class: 'hint' }, 'รองรับ .jpg, .png, .webp สูงสุด 5 MB'), posterPreview),
+      prog.el, err, submitBtn);
+    content.replaceChildren(form);
+  }
+
+  function renderAddEpisodeForm() {
+    if (!manageable.length) {
+      content.replaceChildren(h('div', { class: 'empty' }, 'คุณยังไม่มีเรื่องที่สร้างไว้ กดแท็บ "สร้างเรื่องผีใหม่" เพื่อเริ่มลงคลิปแรกได้เลย'));
+      return;
+    }
+    let selectedVideo = null, detectedDur = 60;
+    const select = h('select', { class: 'upload-select' },
+      ...manageable.map((s) => h('option', { value: String(s.id) }, `${s.title} (${s.episodes} ตอน)`)));
+    if (preselectStoryId && manageable.some((s) => String(s.id) === String(preselectStoryId))) {
+      select.value = String(preselectStoryId);
+    }
+    const epTitleIn = h('input', { maxlength: 120 });
+    const syncNextTitle = () => {
+      const st = manageable.find((s) => String(s.id) === select.value);
+      epTitleIn.value = `ตอนที่ ${(st ? st.episodes : 0) + 1}`;
+    };
+    syncNextTitle();
+    select.onchange = syncNextTitle;
+
+    const videoPreview = h('video', { class: 'upload-video-preview', controls: true, playsinline: true, hidden: true });
+    const videoInfo = h('p', { class: 'hint' }, 'รองรับ .mp4, .webm, .mov (สูงสุด 100 MB)');
+    const err = h('p', { class: 'err', role: 'alert' });
+    const prog = makeProgress();
+    const submitBtn = h('button', { class: 'btn', type: 'submit' }, '+ เพิ่มตอนนี้');
+
+    const videoIn = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime', required: true });
+    videoIn.onchange = async () => {
+      const f = videoIn.files && videoIn.files[0];
+      selectedVideo = f || null;
+      if (!f) { videoPreview.hidden = true; return; }
+      const u = URL.createObjectURL(f);
+      previewUrls.push(u);
+      videoPreview.src = u;
+      videoPreview.hidden = false;
+      detectedDur = await readVideoDuration(f);
+      videoInfo.textContent = `${f.name} · ${(f.size / 1024 / 1024).toFixed(1)} MB · ยาว ${fmtTime(detectedDur)}`;
+    };
+
+    const form = h('form', {
+      class: 'form upload-card',
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        err.textContent = '';
+        if (!selectedVideo) { err.textContent = 'กรุณาเลือกไฟล์วิดีโอ'; return; }
+        submitBtn.disabled = true;
+        try {
+          prog.set(0, 'กำลังอัปโหลดวิดีโอ 0%');
+          const vRes = await uploadBinary('/api/uploads/video', selectedVideo, (pct) => {
+            prog.set(pct, pct < 100 ? `กำลังอัปโหลดวิดีโอ ${pct}%` : 'กำลังบันทึกตอนใหม่…');
+          });
+          await api(`/stories/${select.value}/episodes`, {
+            method: 'POST',
+            body: {
+              title: epTitleIn.value.trim(),
+              videoFile: vRes.file,
+              duration: detectedDur
+            }
+          });
+          toast('เพิ่มตอนใหม่เรียบร้อยแล้ว!');
+          location.hash = `#/story/${select.value}`;
+        } catch (e) {
+          prog.hide();
+          err.textContent = isOffline(e) ? offlineMsg : e.message;
+        } finally {
+          submitBtn.disabled = false;
+        }
+      }
+    },
+      h('label', {}, 'เลือกเรื่องที่จะเพิ่มตอน', select),
+      h('label', {}, 'ชื่อตอน', epTitleIn),
+      h('label', {}, 'ไฟล์วิดีโอ *', videoIn, videoInfo, videoPreview),
+      prog.el, err, submitBtn);
+
+    const manageList = h('section', { class: 'profile-section' },
+      h('div', { class: 'profile-section-heading' },
+        h('h2', {}, state.user.is_admin ? 'เรื่องทั้งหมดที่จัดการได้ (แอดมิน)' : 'เรื่องที่คุณลงไว้'),
+        h('span', {}, `${manageable.length} เรื่อง`)),
+      h('div', { class: 'db-records' }, ...manageable.map((s) => h('article', { class: 'form db-record' },
+        h('div', { class: 'db-record-head' },
+          h('div', {},
+            h('h2', {}, s.title),
+            h('p', { class: 'hint' }, `${s.episodes} ตอน${s.author_name ? ` · โดย ${s.author_name}` : ''}`)),
+          h('div', { class: 'db-actions' },
+            h('a', { class: 'btn alt', href: `#/story/${s.id}` }, 'เปิดดู'),
+            h('button', {
+              class: 'btn danger',
+              type: 'button',
+              onclick: async () => {
+                if (!confirm(`ต้องการลบเรื่อง "${s.title}" ใช่ไหม?`)) return;
+                try {
+                  await api(`/stories/${s.id}`, { method: 'DELETE' });
+                  toast('ลบเรื่องเรียบร้อยแล้ว');
+                  await viewUpload();
+                } catch (e) { toast(isOffline(e) ? offlineMsg : e.message); }
+              }
+            }, 'ลบ')))))));
+
+    content.replaceChildren(form, manageList);
+  }
+
+  function setTab(next) {
+    tab = next;
+    newTabBtn.classList.toggle('active', next === 'new');
+    epTabBtn.classList.toggle('active', next === 'episode');
+    if (next === 'new') renderNewStoryForm();
+    else renderAddEpisodeForm();
+  }
+
+  $app.replaceChildren(
+    h('section', { class: 'profile-heading' },
+      h('p', { class: 'eyebrow' }, state.user.is_admin ? 'สตูดิโอแอดมิน' : 'สตูดิโอครีเอเตอร์'),
+      h('h1', {}, 'ลงคลิปเรื่องผี'),
+      h('p', { class: 'lead' }, `จะแสดงชื่อบัญชีผู้ลงเป็น: ${who}`)),
+    h('div', { class: 'story-tabs upload-tabs', role: 'tablist' }, newTabBtn, epTabBtn),
+    content);
+  setTab(tab);
+}
+
 // ---------- เราท์เตอร์ ----------
 async function route() {
   if(paymentPollTimer){clearInterval(paymentPollTimer);paymentPollTimer=null;}
   keyHandler = null;
   if (onLeave) { const leave = onLeave; onLeave = null; leave(); }
   const [, name, arg] = (location.hash || '#/').slice(1).split('/');
-  const key = name === 'story' ? 'story' : name === 'profile' || name === 'library' ? 'profile' : name === 'login' || name === 'register' ? 'login' : name === 'admin' ? 'admin' : name === 'plans' ? 'plans' : name==='demo-payment'?'payment':'home';
+  const key = name === 'story' ? 'story' : name === 'upload' ? 'upload' : name === 'profile' || name === 'library' ? 'profile' : name === 'login' || name === 'register' ? 'login' : name === 'admin' ? 'admin' : name === 'plans' ? 'plans' : name==='demo-payment'?'payment':'home';
   renderNav(key);
   if ((name === 'login' || name === 'register') && state.user) { location.hash = '#/'; return; }
   if (name === 'library') { location.hash = '#/profile'; return; }
   if (name === 'admin') await viewAdmin();
   else if (name === 'plans') await viewPlans();
+  else if (name === 'upload') await viewUpload(/^\d+$/.test(arg || '') ? arg : null);
   else if (name === 'story' && /^\d+$/.test(arg || '')) await viewStory(arg);
   else if (name === 'profile') await viewProfile();
   else if (name === 'demo-payment' && /^[a-f0-9]{48}$/.test(arg||'')) await viewDemoPayment(arg);

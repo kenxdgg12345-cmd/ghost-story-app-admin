@@ -365,3 +365,32 @@ nav a[aria-current=page]{border-color:rgba(255,190,174,.12);background:rgba(224,
     0 0 16px rgba(242,92,58,.38),
     0 8px 20px rgba(0,0,0,.3);
 }
+
+/* สตูดิโอลงคลิป + ป้ายชื่อผู้ลง + จัดการเรื่อง/ตอน */
+.author-chip{background:rgba(224,82,63,.16);border-color:rgba(255,155,135,.28);color:#ffd7cf}
+:root[data-theme="light"] .card .author-chip{background:#fae9e6;border-color:#e8c4be;color:#7d2e26}
+.story-meta-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.03)}
+:root[data-theme="light"] .story-meta-bar{background:#fffdfa;border-color:#ded4e2}
+.author-pill{font-size:.92rem;color:var(--muted);font-weight:600}
+.manage-actions{display:flex;gap:8px;flex-wrap:wrap}
+.manage-btn{padding:6px 14px;font-size:.86rem}
+.ep-row{display:flex;gap:8px;align-items:stretch}
+.ep-row .ep{flex:1}
+.ep-del{padding:6px 12px;font-size:.84rem;border-radius:12px}
+.upload-tabs{justify-content:center;margin-bottom:18px}
+.upload-card{max-width:620px;margin:0 auto 28px}
+.upload-card textarea,.upload-select{width:100%;font:inherit;padding:11px 13px;border:1.5px solid var(--line);border-radius:12px;background:rgba(8,7,12,.8);color:var(--ink)}
+.upload-card textarea{resize:vertical}
+.upload-select option{background:#181320;color:#fff}
+:root[data-theme="light"] .upload-card textarea,:root[data-theme="light"] .upload-select{background:#fff;color:#292431;border-color:#d8cfda}
+:root[data-theme="light"] .upload-select option{background:#fff;color:#292431}
+.upload-row{display:grid;grid-template-columns:1fr 120px;gap:12px;align-items:end}
+.color-pick{height:46px;padding:4px!important;cursor:pointer}
+.upload-video-preview{display:block;width:min(100%,260px);max-height:380px;margin:12px auto 0;border-radius:16px;background:#000;border:1px solid var(--line)}
+.upload-poster-preview{display:block;width:min(100%,200px);max-height:240px;object-fit:cover;margin:10px 0 0;border-radius:12px;border:1px solid var(--line)}
+.upload-progress{margin-top:14px;display:grid;gap:6px}
+.upload-progress[hidden]{display:none}
+.upload-progress-track{height:8px;background:var(--line);border-radius:999px;overflow:hidden}
+.upload-progress-track i{display:block;height:100%;width:0;background:linear-gradient(90deg,#a8322c,#f25c3a);transition:width .18s ease}
+.upload-progress span{font-size:.86rem;color:var(--muted);text-align:center}
+@media(max-width:520px){.upload-row{grid-template-columns:1fr}}

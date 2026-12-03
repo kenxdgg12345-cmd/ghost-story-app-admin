@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 'v30';
+const VERSION = 'v31';
 const SHELL = `shell-${VERSION}`;
 const STORIES = `stories-${VERSION}`;
 const SHELL_FILES = ['/', '/index.html', '/style.css', '/app.js', '/vendor/qrcode.js', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
