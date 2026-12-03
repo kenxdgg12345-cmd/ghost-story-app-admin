@@ -515,7 +515,7 @@ body.drawer-open .menu-toggle span:nth-child(3){transform:translateY(-7px) rotat
   transition-delay:0ms;
 }
 :root[data-nav-side="right"] .drawer-nav .drawer-link{transform:translateX(14px)}
-body.drawer-open .drawer-nav .drawer-link{
+:root[data-nav-side] body.drawer-open .drawer-nav .drawer-link{
   opacity:1;
   transform:translateX(0);
   transition-delay:calc(var(--i, 0) * 42ms + 60ms);
@@ -575,3 +575,8 @@ body.drawer-open .drawer-nav .drawer-link{
   border-color:rgba(255,140,130,.7);
   box-shadow:inset 0 1.5px 0 rgba(255,220,220,.5),0 0 20px rgba(220,55,55,.62),0 8px 22px rgba(0,0,0,.42);
 }
+
+/* แอนิเมชันค่อยๆ เลือน/ขยับตามการเลื่อนหน้าจอ (Scroll-linked) */
+.hero{will-change:transform,opacity;transform-origin:center top;transition:opacity .12s linear,transform .12s linear}
+#app .card{transform:translate3d(0,var(--scroll-y,0px),0);transition:transform .22s cubic-bezier(.22,1,.36,1),opacity .2s ease,border-color .25s ease,box-shadow .25s ease}
+#app .card:hover,#app .card:focus-visible{transform:translate3d(0,calc(var(--scroll-y,0px) - 5px),0)}

@@ -337,13 +337,49 @@ function openCardSwipe(stories) {
 
 async function viewHome() {
   const rnd = h('button', { class: 'btn', type: 'button', disabled: true }, '🎲 สุ่มเรื่องให้ฉัน');
-  $app.replaceChildren(
-    h('section', { class: 'hero' },
+  const hero = h('section', { class: 'hero' },
       h('div', { class: 'moon', 'aria-hidden': 'true' }),
       h('p', { class: 'eyebrow' }, 'เรื่องเล่ายามค่ำคืน'),
       h('h1', {}, 'ห้องเล่าผี'),
-      h('p', { class: 'lead' }, 'ดับไฟ ห่มผ้า แล้วเลือกเรื่องที่กล้าดู… คลิปเรื่องผีแนวตั้ง ดูต่อเนื่องทีละตอน'), rnd),
-    h('h2', { class: 'section' }, 'เลือกเรื่องที่จะดู'));
+      h('p', { class: 'lead' }, 'ดับไฟ ห่มผ้า แล้วเลือกเรื่องที่กล้าดู… คลิปเรื่องผีแนวตั้ง ดูต่อเนื่องทีละตอน'), rnd);
+  $app.replaceChildren(hero, h('h2', { class: 'section' }, 'เลือกเรื่องที่จะดู'));
+
+  let raf = 0;
+  const updateScrollFx = () => {
+    raf = 0;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const y = Math.max(0, window.scrollY || window.pageYOffset || 0);
+    const heroH = Math.max(220, hero.offsetHeight || 320);
+    const p = Math.min(1, y / heroH);
+    hero.style.opacity = String(1 - p * 0.88);
+    hero.style.transform = `translate3d(0, ${(p * 36).toFixed(1)}px, 0) scale(${(1 - p * 0.06).toFixed(4)})`;
+
+    const vh = window.innerHeight || 800;
+    document.querySelectorAll('#app .card').forEach((card) => {
+      const r = card.getBoundingClientRect();
+      let vis = 1;
+      let shift = 0;
+      if (r.top < 72) {
+        const out = Math.min(1, (72 - r.top) / Math.max(120, r.height * 0.85));
+        vis = Math.max(0.15, 1 - out * 0.85);
+        shift = out * 16;
+      } else if (r.top > vh - 40) {
+        const enter = Math.min(1, (r.top - (vh - 40)) / 140);
+        vis = Math.max(0.18, 1 - enter * 0.82);
+        shift = enter * 22;
+      }
+      card.style.opacity = vis.toFixed(3);
+      card.style.setProperty('--scroll-y', `${shift.toFixed(1)}px`);
+    });
+  };
+  const onScroll = () => { if (!raf) raf = requestAnimationFrame(updateScrollFx); };
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+  onLeave = () => {
+    window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('resize', onScroll);
+    if (raf) cancelAnimationFrame(raf);
+  };
   try {
     const stories = await api('/stories');
     const available = stories.filter(s => !s.locked);
@@ -356,6 +392,7 @@ async function viewHome() {
     const showCategory = () => {
       const items = category === 'available' ? available : locked;
       grid.replaceChildren(...items.map(storyCard));
+      requestAnimationFrame(updateScrollFx);
       empty.textContent = category === 'available' ? 'ตอนนี้ยังไม่มีเรื่องที่ดูได้' : 'ไม่มีเรื่องที่รอปลดล็อก';
       empty.hidden = items.length > 0;
       grid.hidden = items.length === 0;
