@@ -150,9 +150,10 @@ function renderNav(route) {
   const footer = state.user
     ? h('div', { class: 'drawer-footer' },
         h('div', { class: 'drawer-user' },
-          h('span', { class: 'drawer-avatar', 'aria-hidden': 'true' }, Array.from((state.user.email || state.user.username).trim())[0]?.toUpperCase() || 'ผ'),
+          h('span', { class: 'drawer-avatar', 'aria-hidden': 'true' },
+            state.user.avatar ? h('img', { src: `/images/avatars/${state.user.avatar}`, alt: '' }) : (Array.from((state.user.display_name || state.user.email || state.user.username).trim())[0]?.toUpperCase() || 'ผ')),
           h('div', { class: 'drawer-user-info' },
-            h('strong', {}, state.user.username),
+            h('strong', {}, state.user.display_name || state.user.username),
             h('span', { title: state.user.email || state.user.username }, state.user.email || state.user.username)
           )
         ),
@@ -383,16 +384,116 @@ async function viewHome() {
 async function viewProfile() {
   if (!state.user) { location.hash = '#/login'; return; }
   const identity = state.user.email || state.user.username;
-  const initial = Array.from(identity.trim())[0]?.toUpperCase() || 'ผ';
+  const shownName = state.user.display_name || state.user.username;
+  const initial = Array.from((state.user.display_name || identity).trim())[0]?.toUpperCase() || 'ผ';
   const myStoriesSection = h('section', { class: 'profile-section' });
   const favoriteSection = h('section', { class: 'profile-section' });
   const historySection = h('section', { class: 'profile-section' });
+
+  let editing = false;
+  let pickedFile = null;
+  let removeAvatar = false;
+  let previewUrl = null;
+  onLeave = () => { if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; } };
+
+  const avatarEl = h('span', { class: 'profile-avatar', 'aria-hidden': 'true' },
+    state.user.avatar ? h('img', { src: `/images/avatars/${state.user.avatar}`, alt: '' }) : initial);
+  const editWrap = h('div', { class: 'profile-edit-wrap', hidden: true });
+  const editBtn = h('button', { class: 'btn alt profile-edit-btn', type: 'button' }, '✏️ แก้ไขโปรไฟล์');
+
+  function paintEditForm() {
+    editWrap.hidden = !editing;
+    editBtn.hidden = editing;
+    if (!editing) return;
+    const nameIn = h('input', { type: 'text', maxlength: 60, value: state.user.display_name || '', placeholder: 'ตั้งชื่อที่อยากให้แสดง (เช่น นักเล่าผี)' });
+    const previewBox = h('span', { class: 'profile-avatar lg', 'aria-hidden': 'true' },
+      state.user.avatar && !removeAvatar ? h('img', { src: `/images/avatars/${state.user.avatar}`, alt: '' }) : initial);
+    const fileIn = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
+    const clearPicBtn = h('button', {
+      class: 'btn alt manage-btn',
+      type: 'button',
+      hidden: !(state.user.avatar || pickedFile),
+      onclick: () => {
+        pickedFile = null;
+        removeAvatar = true;
+        fileIn.value = '';
+        if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+        previewBox.replaceChildren(initial);
+        clearPicBtn.hidden = true;
+      }
+    }, 'ลบรูปโปรไฟล์');
+    fileIn.onchange = () => {
+      const f = fileIn.files && fileIn.files[0];
+      if (!f) return;
+      pickedFile = f;
+      removeAvatar = false;
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = URL.createObjectURL(f);
+      previewBox.replaceChildren(h('img', { src: previewUrl, alt: '' }));
+      clearPicBtn.hidden = false;
+    };
+    const err = h('p', { class: 'err', role: 'alert' });
+    const saveBtn = h('button', { class: 'btn', type: 'submit' }, 'บันทึกโปรไฟล์');
+    const cancelBtn = h('button', {
+      class: 'btn alt',
+      type: 'button',
+      onclick: () => { editing = false; pickedFile = null; removeAvatar = false; paintEditForm(); }
+    }, 'ยกเลิก');
+
+    const form = h('form', {
+      class: 'form profile-edit-card',
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        err.textContent = '';
+        saveBtn.disabled = true;
+        try {
+          let nextAvatar = removeAvatar ? null : undefined;
+          if (pickedFile) {
+            const up = await uploadBinary('/api/uploads/avatar', pickedFile);
+            nextAvatar = up.file;
+          }
+          const payload = { display_name: nameIn.value.trim() };
+          if (nextAvatar !== undefined) payload.avatar = nextAvatar;
+          const res = await api('/me/profile', { method: 'PUT', body: payload });
+          state.user.display_name = res.profile.display_name;
+          state.user.avatar = res.profile.avatar;
+          renderNav('profile');
+          toast('บันทึกโปรไฟล์เรียบร้อยแล้ว');
+          await viewProfile();
+        } catch (e) {
+          err.textContent = isOffline(e) ? offlineMsg : e.message;
+        } finally {
+          saveBtn.disabled = false;
+        }
+      }
+    },
+      h('h2', {}, 'แก้ไขโปรไฟล์'),
+      h('div', { class: 'profile-edit-pic' },
+        previewBox,
+        h('div', { class: 'profile-edit-pic-ctrl' },
+          h('label', {}, 'รูปโปรไฟล์ (.jpg, .png, .webp สูงสุด 5 MB)', fileIn),
+          clearPicBtn
+        )
+      ),
+      h('label', {}, 'ชื่อที่แสดง (จะโชว์บนคลิปและเมนูด้วย)', nameIn),
+      err,
+      h('div', { class: 'profile-edit-actions' }, saveBtn, cancelBtn)
+    );
+    editWrap.replaceChildren(form);
+  }
+  editBtn.onclick = () => { editing = true; paintEditForm(); };
+
   $app.replaceChildren(
-    h('div', { class: 'profile-heading' }, h('p', { class: 'eyebrow' }, 'บัญชีของฉัน'), h('h1', {}, 'โปรไฟล์'), h('p', { class: 'lead' }, 'ลงคลิปเรื่องผี เพิ่มตอน และดูเรื่องที่คุณชอบหรือเคยดูไว้ในที่เดียว')),
+    h('div', { class: 'profile-heading' }, h('p', { class: 'eyebrow' }, 'บัญชีของฉัน'), h('h1', {}, 'โปรไฟล์'), h('p', { class: 'lead' }, 'ปรับแต่งชื่อและรูปโปรไฟล์ ลงคลิปเรื่องผี และดูเรื่องที่ชอบไว้ในที่เดียว')),
     h('section', { class: 'profile-summary' },
-      h('span', { class: 'profile-avatar', 'aria-hidden': 'true' }, initial),
-      h('div', {}, h('strong', {}, state.user.username), h('span', {}, identity)),
-      h('a', { class: 'btn profile-upload-btn', href: '#/upload' }, '+ ลงคลิปเรื่องผี')),
+      avatarEl,
+      h('div', {},
+        h('strong', {}, shownName),
+        h('span', {}, state.user.display_name ? `${identity} · @${state.user.username}` : identity)),
+      h('div', { class: 'profile-summary-actions' },
+        editBtn,
+        h('a', { class: 'btn profile-upload-btn', href: '#/upload' }, '+ ลงคลิปเรื่องผี'))),
+    editWrap,
     myStoriesSection,
     favoriteSection,
     historySection
@@ -806,7 +907,7 @@ async function viewUpload(preselectStoryId) {
     location.hash = '#/login';
     return;
   }
-  const who = state.user.email || state.user.username;
+  const who = state.user.display_name || state.user.email || state.user.username;
   $app.replaceChildren(h('p', { class: 'lead' }, 'กำลังเปิดหน้าลงคลิป…'));
 
   let stories = [];

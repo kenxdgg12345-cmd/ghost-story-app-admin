@@ -651,3 +651,19 @@ body.drawer-open .menu-toggle span:nth-child(3){transform:translateY(-7px) rotat
   transition-delay:0ms!important;
   transform:translateY(-1px) scale(1.02);
 }
+
+/* ปรับแต่งโปรไฟล์ (รูปโปรไฟล์ + ฟอร์มแก้ไขชื่อ/รูป) */
+.profile-avatar,.drawer-avatar{overflow:hidden}
+.profile-avatar img,.drawer-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.profile-avatar.lg{width:76px;height:76px;flex:0 0 76px;font-size:1.75rem;border:2px solid rgba(255,180,155,.35)}
+.profile-summary-actions{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.profile-summary .profile-upload-btn{margin-left:0}
+.profile-edit-wrap[hidden]{display:none}
+.profile-edit-card{max-width:900px;margin:0 auto 28px}
+.profile-edit-card h2{margin:0 0 14px;font:400 1.25rem var(--font-title)}
+.profile-edit-pic{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:8px}
+.profile-edit-pic-ctrl{flex:1;min-width:220px;display:grid;gap:8px}
+.profile-edit-pic-ctrl label{margin:0}
+.profile-edit-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.profile-edit-actions .btn{width:auto;margin-top:0}
+@media(max-width:680px){.profile-summary-actions{margin-left:0;width:100%}.profile-summary-actions .btn{flex:1;text-align:center}}

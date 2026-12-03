@@ -105,6 +105,8 @@ if (!storyColumns.has('published_at')) db.exec("ALTER TABLE stories ADD COLUMN p
 if (!storyColumns.has('poster')) db.exec('ALTER TABLE stories ADD COLUMN poster TEXT');
 if (!storyColumns.has('release_days')) db.exec('ALTER TABLE stories ADD COLUMN release_days INTEGER NOT NULL DEFAULT 0');
 if (!storyColumns.has('author_id')) db.exec('ALTER TABLE stories ADD COLUMN author_id INTEGER REFERENCES users(id) ON DELETE SET NULL');
+const profileColumns = new Set(db.pragma('table_info(user_profiles)').map((c) => c.name));
+if (!profileColumns.has('avatar')) db.exec('ALTER TABLE user_profiles ADD COLUMN avatar TEXT');
 db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(email COLLATE NOCASE) WHERE email IS NOT NULL;
   CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique ON users(google_sub) WHERE google_sub IS NOT NULL;
@@ -113,8 +115,10 @@ db.exec(`
 // เพิ่มเรื่อง/ตอนจาก catalog.js (ข้ามเรื่องที่มีชื่อซ้ำอยู่แล้ว)
 const VIDEO_DIR = path.join(__dirname, 'videos');
 const POSTER_DIR = path.join(__dirname, 'public', 'images', 'posters');
+const AVATAR_DIR = path.join(__dirname, 'public', 'images', 'avatars');
 fs.mkdirSync(VIDEO_DIR, { recursive: true });
 fs.mkdirSync(POSTER_DIR, { recursive: true });
+fs.mkdirSync(AVATAR_DIR, { recursive: true });
 const addStory = db.prepare('INSERT INTO stories (title,summary,emoji,age,color,poster,release_days) VALUES (?,?,?,?,?,?,?)');
 const addEpisode = db.prepare('INSERT INTO episodes (story_id,ep_no,title,video_file,duration) VALUES (?,?,?,?,?)');
 db.transaction(() => {
@@ -144,7 +148,8 @@ function auth(req, _res, next) {
   if (token) {
     try {
       const { uid } = jwt.verify(token, SECRET);
-      const u = db.prepare('SELECT id, username, email, plan FROM users WHERE id = ?').get(uid);
+      const u = db.prepare(`SELECT u.id, u.username, u.email, u.plan, p.display_name, p.avatar
+        FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id WHERE u.id = ?`).get(uid);
       if (u) req.user = { ...u, is_admin: isAdminEmail(u.email) };
     } catch (_) { /* token ไม่ถูกต้อง/หมดอายุ = ถือว่ายังไม่ล็อกอิน */ }
   }
@@ -273,19 +278,37 @@ app.get('/api/me', (req, res) => {
 const PHONE_RE = /^[0-9+\-\s]{9,15}$/;
 app.get('/api/me/profile', need, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const p = db.prepare('SELECT display_name, phone FROM user_profiles WHERE user_id = ?').get(req.user.id);
-  res.json({ profile: p || { display_name: null, phone: null } });
+  const p = db.prepare('SELECT display_name, phone, avatar FROM user_profiles WHERE user_id = ?').get(req.user.id);
+  res.json({ profile: p || { display_name: null, phone: null, avatar: null } });
 });
 app.put('/api/me/profile', need, (req, res) => {
-  const { display_name, phone } = req.body || {};
-  const name = typeof display_name === 'string' ? display_name.trim() : '';
-  const tel = typeof phone === 'string' ? phone.trim() : '';
+  const body = req.body || {};
+  const name = typeof body.display_name === 'string' ? body.display_name.trim() : '';
+  const tel = typeof body.phone === 'string' ? body.phone.trim() : '';
   if (name.length > 60) return res.status(400).json({ error: 'ชื่อที่แสดงต้องไม่เกิน 60 ตัวอักษร' });
   if (tel && !PHONE_RE.test(tel)) return res.status(400).json({ error: 'เบอร์โทรไม่ถูกต้อง' });
-  db.prepare(`INSERT INTO user_profiles (user_id, display_name, phone) VALUES (?,?,?)
-    ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name, phone=excluded.phone, updated_at=datetime('now')`)
-    .run(req.user.id, name || null, tel || null);
-  res.json({ profile: { display_name: name || null, phone: tel || null } });
+
+  const cur = db.prepare('SELECT phone, avatar FROM user_profiles WHERE user_id = ?').get(req.user.id);
+  const nextPhone = body.phone !== undefined ? (tel || null) : (cur ? cur.phone : null);
+  let nextAvatar = cur ? cur.avatar : null;
+  if (body.avatar !== undefined) {
+    if (body.avatar === null || body.avatar === '') {
+      nextAvatar = null;
+    } else {
+      const av = String(body.avatar).trim();
+      if (!UPLOADED_POSTER_RE.test(av) || !fs.existsSync(path.join(AVATAR_DIR, av))) {
+        return res.status(400).json({ error: 'ไฟล์รูปโปรไฟล์ไม่ถูกต้อง' });
+      }
+      nextAvatar = av;
+    }
+  }
+  if (cur && cur.avatar && cur.avatar !== nextAvatar) {
+    safeUnlink(AVATAR_DIR, cur.avatar, UPLOADED_POSTER_RE);
+  }
+  db.prepare(`INSERT INTO user_profiles (user_id, display_name, phone, avatar) VALUES (?,?,?,?)
+    ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name, phone=excluded.phone, avatar=excluded.avatar, updated_at=datetime('now')`)
+    .run(req.user.id, name || null, nextPhone, nextAvatar);
+  res.json({ profile: { display_name: name || null, phone: nextPhone, avatar: nextAvatar } });
 });
 
 app.get('/api/me/library', need, (req, res) => {
@@ -359,6 +382,15 @@ app.post('/api/uploads/poster', need, (req, res) => {
     maxBytes: 5 * 1024 * 1024,
     mimeMap: { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' },
     invalidMsg: 'รองรับเฉพาะรูปปก .jpg, .png หรือ .webp'
+  });
+});
+
+app.post('/api/uploads/avatar', need, (req, res) => {
+  streamUpload(req, res, {
+    dir: AVATAR_DIR,
+    maxBytes: 5 * 1024 * 1024,
+    mimeMap: { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' },
+    invalidMsg: 'รองรับเฉพาะรูปโปรไฟล์ .jpg, .png หรือ .webp'
   });
 });
 
