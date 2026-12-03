@@ -176,13 +176,14 @@ async function renderAdminReleaseDays(panel) {
     panel.append(...rows.map(story=>{
       const days=h('input',{type:'number',min:'0',max:'3650',step:'1',value:String(story.release_days),'aria-label':`จำนวนวันของเรื่อง ${story.title}`});
       const status=h('span',{class:'hint'},'');
-      return h('section',{class:'form admin-story'},h('h2',{},story.title),h('p',{class:'hint'},`ลงเรื่อง: ${new Date(story.published_at+'Z').toLocaleDateString('th-TH')}`),h('label',{},'ปล่อยฟรีหลัง (วัน)'),days,h('button',{class:'btn',type:'button',onclick:async()=>{try{const result=await api(`/admin/stories/${story.id}/release-days`,{method:'PUT',body:{releaseDays:Number(days.value)}});story.release_days=result.releaseDays;status.textContent='บันทึกแล้ว';toast('อัปเดตวันปล่อยฟรีแล้ว');}catch(e){status.textContent=e.message;}}},'บันทึก'),status);
+      return h('section',{class:'form admin-story'},h('h2',{},story.title),h('p',{class:'hint'},`ลงเรื่อง: ${new Date(story.published_at+'Z').toLocaleDateString('th-TH')}${story.author_name?` · โดย ${story.author_name}`:' · เรื่องระบบ'}`),h('label',{},'ปล่อยฟรีหลัง (วัน)'),days,h('button',{class:'btn',type:'button',onclick:async()=>{try{const result=await api(`/admin/stories/${story.id}/release-days`,{method:'PUT',body:{releaseDays:Number(days.value)}});story.release_days=result.releaseDays;status.textContent='บันทึกแล้ว';toast('อัปเดตวันปล่อยฟรีแล้ว');}catch(e){status.textContent=e.message;}}},'บันทึก'),status);
     }));
   } catch(e){panel.append(h('div',{class:'empty'},e.message));}
 }
 const ADMIN_DB_CONFIG={
   users:{label:'สมาชิก',fields:[['username','ชื่อผู้ใช้','text'],['email','อีเมล','email'],['plan','แพ็ก (0–2)','number']]},
-  stories:{label:'เรื่องเล่า',fields:[['title','ชื่อเรื่อง','text'],['summary','เรื่องย่อ','textarea'],['releaseDays','ปล่อยฟรีหลัง (วัน)','number']]},
+  stories:{label:'คลิปเรื่องเล่า',fields:[['title','ชื่อเรื่อง','text'],['summary','เรื่องย่อ','textarea'],['releaseDays','ปล่อยฟรีหลัง (วัน)','number'],['author_id','รหัสสมาชิกผู้ลง (ว่าง = เรื่องระบบ)','number']]},
+  episodes:{label:'ตอนคลิป',fields:[['title','ชื่อตอน','text'],['duration','ความยาว (วินาที)','number']]},
   favorites:{label:'เรื่องโปรด',fields:[['user_id','รหัสสมาชิก','number'],['story_id','รหัสเรื่อง','number']]},
   progress:{label:'ประวัติดู',fields:[['user_id','รหัสสมาชิก','number'],['story_id','รหัสเรื่อง','number'],['episode','ตอนที่','number'],['position','วินาทีที่ดูค้าง','number']]}
 };
@@ -198,10 +199,14 @@ async function renderAdminDatabase(panel,table='users') {
     const config=ADMIN_DB_CONFIG[table];
     if(!data.rows.length){records.append(h('div',{class:'empty'},'ตารางนี้ยังไม่มีข้อมูล'));return;}
     records.append(...data.rows.map(row=>{
-      const identity=table==='users'?`สมาชิก #${row.id}${row.is_admin?' · แอดมิน':''} · ${row.username}`:table==='stories'?`เรื่อง #${row.id} · ${row.title}`:table==='favorites'?`สมาชิก #${row.user_id} · ${row.story_title}`:`สมาชิก #${row.user_id} · ${row.story_title}`;
+      const identity=table==='users'?`สมาชิก #${row.id}${row.is_admin?' · แอดมิน':''} · ${row.username}`
+        :table==='stories'?`เรื่อง #${row.id} · ${row.title}`
+        :table==='episodes'?`เรื่อง #${row.story_id} ตอนที่ ${row.ep_no} · ${row.title}`
+        :`สมาชิก #${row.user_id} · ${row.story_title}`;
       let facts=[];
-      if(table==='users') facts=[`อีเมล: ${row.email||'—'}`,`แพ็ก: ${row.plan}`,`สมัครเมื่อ: ${row.created_at}`,`เรื่องโปรด ${row.favorite_count} · ประวัติดู ${row.progress_count}`];
-      if(table==='stories') facts=[row.summary,`ปล่อยฟรีหลัง ${row.releaseDays} วัน · ${row.episode_count} ตอน`, `เรื่องโปรด ${row.favorite_count} · ประวัติดู ${row.progress_count}`];
+      if(table==='users') facts=[`อีเมล: ${row.email||'—'}`,`แพ็ก: ${row.plan}`,`สมัครเมื่อ: ${row.created_at}`,`ลงไว้ ${row.story_count} เรื่อง · เรื่องโปรด ${row.favorite_count} · ประวัติดู ${row.progress_count}`];
+      if(table==='stories') facts=[row.summary,`ผู้ลง: ${row.author_name?`${row.author_name} (#${row.author_id})`:'เรื่องระบบ'} · ปล่อยฟรีหลัง ${row.releaseDays} วัน · ${row.episode_count} ตอน`, `เรื่องโปรด ${row.favorite_count} · ประวัติดู ${row.progress_count}`];
+      if(table==='episodes') facts=[`เรื่อง: ${row.story_title}${row.author_name?` · โดย ${row.author_name}`:''}`,`ไฟล์คลิป: ${row.video_file} · ยาว ${fmtTime(row.duration)} (${row.duration} วินาที)`];
       if(table==='favorites') facts=[`${row.username}${row.email?` (${row.email})`:''}`,row.story_title];
       if(table==='progress') facts=[`${row.username}${row.email?` (${row.email})`:''}`,row.story_title,`ดูถึงตอนที่ ${row.episode}/${row.episode_count} · ${fmtTime(row.position)} · อัปเดต ${row.updated_at}`];
       const inputs={};
@@ -210,7 +215,7 @@ async function renderAdminDatabase(panel,table='users') {
         let control;
         if(type==='textarea') control=h('textarea',{rows:'4',maxlength:'2000'},String(row[key]??''));
         else if(key==='plan') control=h('select',{},[0,1,2].map(n=>h('option',{value:String(n),selected:Number(row[key])===n},`${n}${n===0?' · ไม่มีแพ็ก':n===1?' · ดูล่วงหน้า':' · ดูล่วงหน้า + ภาพเคลื่อนไหว'}`)));
-        else control=h('input',{type,min:key==='episode'?'1':type==='number'?'0':null,step:key==='position'?'0.1':type==='number'?'1':null,value:String(row[key]??''),disabled:key==='email'&&!!row.is_admin});
+        else control=h('input',{type,min:key==='episode'||key==='duration'||key==='author_id'?'1':type==='number'?'0':null,step:key==='position'?'0.1':type==='number'?'1':null,value:String(row[key]??''),disabled:key==='email'&&!!row.is_admin});
         inputs[key]=control;
         editor.append(h('label',{},label,control));
       }
@@ -220,18 +225,20 @@ async function renderAdminDatabase(panel,table='users') {
         try {
           const body={}; for(const [key] of config.fields) body[key]=inputs[key].value;
           if(table==='users') body.plan=Number(body.plan);
-          if(table==='stories') body.releaseDays=Number(body.releaseDays);
+          if(table==='stories'){body.releaseDays=Number(body.releaseDays);body.author_id=String(body.author_id).trim()===''?null:Number(body.author_id);}
+          if(table==='episodes'){body.duration=Number(body.duration);}
           if(table==='favorites'||table==='progress'){body.userId=Number(body.user_id);body.storyId=Number(body.story_id);delete body.user_id;delete body.story_id;}
           if(table==='progress'){body.episode=Number(body.episode);body.position=Number(body.position);}
-          const endpoint=table==='favorites'||table==='progress'?`/admin/database/${table}/${row.user_id}/${row.story_id}`:`/admin/database/${table}/${row.id}`;
+          const endpoint=table==='episodes'?`/admin/database/episodes/${row.story_id}/${row.ep_no}`:(table==='favorites'||table==='progress'?`/admin/database/${table}/${row.user_id}/${row.story_id}`:`/admin/database/${table}/${row.id}`);
           await api(endpoint,{method:'PUT',body});toast('บันทึกข้อมูลแล้ว');renderAdminDatabase(panel,table);
         } catch(e){status.textContent=e.message;}
       }},'บันทึก');
       const cannotDeleteAdmin=table==='users'&&(row.is_admin||row.id===state.user.id);
-      const remove=h('button',{class:'btn danger',type:'button',disabled:cannotDeleteAdmin||table==='stories'&&data.rows.length<=1,title:cannotDeleteAdmin?'ป้องกันการลบบัญชีแอดมิน':null,onclick:async()=>{
-        const detail=table==='users'?'ข้อมูลโปรดและประวัติการดูของสมาชิกจะถูกลบตามไปด้วย':table==='stories'?'ตอนของเรื่อง รายการโปรด และประวัติการดูของเรื่องจะถูกลบตามไปด้วย (ไฟล์คลิปในโฟลเดอร์ videos ไม่ถูกลบ)':'รายการนี้จะถูกลบถาวร';
+      const cannotDeleteLastEp=table==='episodes'&&row.episode_count<=1;
+      const remove=h('button',{class:'btn danger',type:'button',disabled:cannotDeleteAdmin||(table==='stories'&&data.rows.length<=1)||cannotDeleteLastEp,title:cannotDeleteAdmin?'ป้องกันการลบบัญชีแอดมิน':cannotDeleteLastEp?'ต้องเหลืออย่างน้อย 1 ตอน (ลบทั้งเรื่องได้ที่ตารางเรื่องเล่า)':null,onclick:async()=>{
+        const detail=table==='users'?'ข้อมูลโปรดและประวัติการดูของสมาชิกจะถูกลบตามไปด้วย (เรื่องที่ลงไว้จะเปลี่ยนเป็นเรื่องระบบ)':table==='stories'?'ตอนของเรื่อง รายการโปรด ประวัติการดู และไฟล์คลิป/ปกที่สมาชิกอัปโหลดจะถูกลบตามไปด้วย':table==='episodes'?'ตอนนี้และไฟล์คลิปที่สมาชิกอัปโหลดจะถูกลบถาวร':'รายการนี้จะถูกลบถาวร';
         if(!confirm(`ยืนยันลบ ${identity} ใช่ไหม? ${detail}`)) return;
-        try { const endpoint=table==='favorites'||table==='progress'?`/admin/database/${table}/${row.user_id}/${row.story_id}`:`/admin/database/${table}/${row.id}`; await api(endpoint,{method:'DELETE'});toast('ลบข้อมูลแล้ว');renderAdminDatabase(panel,table); }
+        try { const endpoint=table==='episodes'?`/admin/database/episodes/${row.story_id}/${row.ep_no}`:(table==='favorites'||table==='progress'?`/admin/database/${table}/${row.user_id}/${row.story_id}`:`/admin/database/${table}/${row.id}`); await api(endpoint,{method:'DELETE'});toast('ลบข้อมูลแล้ว');renderAdminDatabase(panel,table); }
         catch(e){status.textContent=e.message;}
       }},'ลบ');
       return h('section',{class:'form db-record'},h('div',{class:'db-record-head'},h('h2',{},identity),h('div',{class:'db-actions'},edit,cancel,save,remove)),h('div',{class:'db-facts'},facts.map(value=>h('p',{},value))),editor);

@@ -548,7 +548,16 @@ app.post('/api/demo-orders/:token/confirm', (req,res)=>{
 });
 app.get('/api/admin/stories', needAdmin, (req,res)=>{
  res.setHeader('Cache-Control','no-store');
- res.json(db.prepare('SELECT id,title,published_at,release_days FROM stories ORDER BY id').all());
+ const rows = db.prepare(`SELECT s.id,s.title,s.published_at,s.release_days,s.author_id,
+   u.username AS author_username,u.email AS author_email,p.display_name AS author_display_name
+   FROM stories s
+   LEFT JOIN users u ON u.id=s.author_id
+   LEFT JOIN user_profiles p ON p.user_id=s.author_id
+   ORDER BY s.id DESC`).all();
+ res.json(rows.map(r=>({
+   id:r.id,title:r.title,published_at:r.published_at,release_days:r.release_days,author_id:r.author_id,
+   author_name:(r.author_display_name&&String(r.author_display_name).trim())||(r.author_email&&String(r.author_username||'').startsWith('google_')?r.author_email:r.author_username)||null
+ })));
 });
 app.put('/api/admin/stories/:id/release-days', needAdmin, (req,res)=>{
  const id=Number(req.params.id), days=Number(req.body&&req.body.releaseDays);
@@ -559,7 +568,7 @@ app.put('/api/admin/stories/:id/release-days', needAdmin, (req,res)=>{
 });
 
 // Admin database browser. Table names and editable columns are deliberately allowlisted.
-const ADMIN_DB_TABLES = new Set(['users','stories','favorites','progress']);
+const ADMIN_DB_TABLES = new Set(['users','stories','episodes','favorites','progress']);
 app.get('/api/admin/database/:table', needAdmin, (req,res)=>{
   res.setHeader('Cache-Control','no-store');
   const table=req.params.table;
@@ -567,14 +576,33 @@ app.get('/api/admin/database/:table', needAdmin, (req,res)=>{
   let rows;
   if(table==='users') rows=db.prepare(`SELECT id,username,email,plan,created_at,
     CASE WHEN email IS NOT NULL AND lower(email)=? THEN 1 ELSE 0 END AS is_admin,
+    (SELECT COUNT(*) FROM stories s WHERE s.author_id=users.id) AS story_count,
     (SELECT COUNT(*) FROM favorites f WHERE f.user_id=users.id) AS favorite_count,
     (SELECT COUNT(*) FROM progress p WHERE p.user_id=users.id) AS progress_count
     FROM users ORDER BY id DESC LIMIT 500`).all(ADMIN_EMAIL);
-  else if(table==='stories') rows=db.prepare(`SELECT s.id,s.title,s.summary,s.release_days AS releaseDays,s.published_at,
+  else if(table==='stories') rows=db.prepare(`SELECT s.id,s.title,s.summary,s.release_days AS releaseDays,s.published_at,s.author_id,
+    u.username AS author_username,u.email AS author_email,up.display_name AS author_display_name,
     (SELECT COUNT(*) FROM episodes e WHERE e.story_id=s.id) AS episode_count,
     (SELECT COUNT(*) FROM favorites f WHERE f.story_id=s.id) AS favorite_count,
     (SELECT COUNT(*) FROM progress p WHERE p.story_id=s.id) AS progress_count
-    FROM stories s ORDER BY s.id LIMIT 500`).all();
+    FROM stories s
+    LEFT JOIN users u ON u.id=s.author_id
+    LEFT JOIN user_profiles up ON up.user_id=s.author_id
+    ORDER BY s.id DESC LIMIT 500`).all().map(r=>({
+      ...r,
+      author_name:(r.author_display_name&&String(r.author_display_name).trim())||(r.author_email&&String(r.author_username||'').startsWith('google_')?r.author_email:r.author_username)||null
+    }));
+  else if(table==='episodes') rows=db.prepare(`SELECT e.story_id,e.ep_no,e.title,e.video_file,e.duration,
+    s.title AS story_title,s.author_id,u.username AS author_username,u.email AS author_email,up.display_name AS author_display_name,
+    (SELECT COUNT(*) FROM episodes ep WHERE ep.story_id=e.story_id) AS episode_count
+    FROM episodes e
+    JOIN stories s ON s.id=e.story_id
+    LEFT JOIN users u ON u.id=s.author_id
+    LEFT JOIN user_profiles up ON up.user_id=s.author_id
+    ORDER BY e.story_id DESC, e.ep_no ASC LIMIT 1000`).all().map(r=>({
+      ...r,
+      author_name:(r.author_display_name&&String(r.author_display_name).trim())||(r.author_email&&String(r.author_username||'').startsWith('google_')?r.author_email:r.author_username)||null
+    }));
   else if(table==='favorites') rows=db.prepare(`SELECT f.user_id,f.story_id,u.username,u.email,s.title AS story_title
     FROM favorites f JOIN users u ON u.id=f.user_id JOIN stories s ON s.id=f.story_id
     ORDER BY f.user_id,f.story_id LIMIT 1000`).all();
@@ -605,12 +633,26 @@ app.put('/api/admin/database/stories/:id', needAdmin, (req,res)=>{
   const title=typeof body.title==='string'?body.title.trim():'';
   const summary=typeof body.summary==='string'?body.summary.trim():'';
   const releaseDays=Number(body.releaseDays);
+  const rawAuthor=body.author_id===undefined||body.author_id===null||String(body.author_id).trim()===''?null:Number(body.author_id);
   if(!Number.isInteger(id)||id<1) return res.status(400).json({error:'รหัสเรื่องไม่ถูกต้อง'});
   if(!title||title.length>160) return res.status(400).json({error:'ชื่อเรื่องต้องมี 1–160 ตัวอักษร'});
   if(!summary||summary.length>2000) return res.status(400).json({error:'เรื่องย่อต้องมี 1–2,000 ตัวอักษร'});
   if(!Number.isInteger(releaseDays)||releaseDays<0||releaseDays>3650) return res.status(400).json({error:'จำนวนวันปล่อยฟรีต้องเป็น 0–3650'});
-  const result=db.prepare('UPDATE stories SET title=?,summary=?,release_days=? WHERE id=?').run(title,summary,releaseDays,id);
+  if(rawAuthor!==null&&(!Number.isInteger(rawAuthor)||rawAuthor<1||!db.prepare('SELECT 1 FROM users WHERE id=?').get(rawAuthor)))
+    return res.status(400).json({error:'ไม่พบรหัสสมาชิกผู้ลงคลิปนี้'});
+  const result=db.prepare('UPDATE stories SET title=?,summary=?,release_days=?,author_id=? WHERE id=?').run(title,summary,releaseDays,rawAuthor,id);
   if(!result.changes) return res.status(404).json({error:'ไม่พบเรื่องนี้'});
+  res.json({ok:true});
+});
+app.put('/api/admin/database/episodes/:storyId/:epNo', needAdmin, (req,res)=>{
+  const storyId=Number(req.params.storyId), epNo=Number(req.params.epNo), body=req.body||{};
+  const title=typeof body.title==='string'?body.title.trim():'';
+  const duration=Number(body.duration);
+  if(!Number.isInteger(storyId)||storyId<1||!Number.isInteger(epNo)||epNo<1) return res.status(400).json({error:'รหัสเรื่องหรือตอนไม่ถูกต้อง'});
+  if(!title||title.length>120) return res.status(400).json({error:'ชื่อตอนต้องมี 1–120 ตัวอักษร'});
+  if(!Number.isInteger(duration)||duration<1||duration>7200) return res.status(400).json({error:'ความยาวต้องเป็น 1–7200 วินาที'});
+  const result=db.prepare('UPDATE episodes SET title=?,duration=? WHERE story_id=? AND ep_no=?').run(title,duration,storyId,epNo);
+  if(!result.changes) return res.status(404).json({error:'ไม่พบตอนนี้'});
   res.json({ok:true});
 });
 app.put('/api/admin/database/favorites/:userId/:storyId', needAdmin, (req,res)=>{
@@ -646,8 +688,21 @@ app.delete('/api/admin/database/:table/:key/:subkey?', needAdmin, (req,res)=>{
   } else if(table==='stories') {
     if(!Number.isInteger(id)||id<1) return res.status(400).json({error:'รหัสเรื่องไม่ถูกต้อง'});
     if(db.prepare('SELECT COUNT(*) AS n FROM stories').get().n<=1) return res.status(400).json({error:'ต้องเหลือเรื่องไว้อย่างน้อย 1 เรื่อง'});
-    const result=db.prepare('DELETE FROM stories WHERE id=?').run(id);
-    if(!result.changes) return res.status(404).json({error:'ไม่พบเรื่องนี้'});
+    const target=db.prepare('SELECT poster FROM stories WHERE id=?').get(id);
+    if(!target) return res.status(404).json({error:'ไม่พบเรื่องนี้'});
+    const eps=db.prepare('SELECT video_file FROM episodes WHERE story_id=?').all(id);
+    db.prepare('DELETE FROM stories WHERE id=?').run(id);
+    eps.forEach(e=>safeUnlink(VIDEO_DIR,e.video_file,UPLOADED_VIDEO_RE));
+    safeUnlink(POSTER_DIR,target.poster,UPLOADED_POSTER_RE);
+  } else if(table==='episodes') {
+    const epNo=Number(subkey);
+    if(!Number.isInteger(id)||id<1||!Number.isInteger(epNo)||epNo<1) return res.status(400).json({error:'รหัสเรื่องหรือตอนไม่ถูกต้อง'});
+    const count=db.prepare('SELECT COUNT(*) AS n FROM episodes WHERE story_id=?').get(id).n;
+    if(count<=1) return res.status(400).json({error:'เรื่องนี้เหลือตอนเดียว หากต้องการลบให้ลบจากตารางเรื่องเล่าแทน'});
+    const ep=db.prepare('SELECT video_file FROM episodes WHERE story_id=? AND ep_no=?').get(id,epNo);
+    if(!ep) return res.status(404).json({error:'ไม่พบตอนนี้'});
+    db.prepare('DELETE FROM episodes WHERE story_id=? AND ep_no=?').run(id,epNo);
+    safeUnlink(VIDEO_DIR,ep.video_file,UPLOADED_VIDEO_RE);
   } else {
     const storyId=Number(subkey);
     if(!Number.isInteger(id)||id<1||!Number.isInteger(storyId)||storyId<1) return res.status(400).json({error:'รหัสรายการไม่ถูกต้อง'});
