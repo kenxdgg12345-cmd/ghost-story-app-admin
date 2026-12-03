@@ -12,18 +12,24 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Chonburi&family=Sarabun:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/style.css?v=35">
+<link rel="stylesheet" href="/style.css?v=36">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="/vendor/qrcode.js"></script>
 </head>
 <body>
 <div class="fog" aria-hidden="true"><i></i><i></i><i></i></div>
-<header class="top">
-  <a class="brand" href="#/">👻 ห้อง<b>เล่าผี</b></a>
-  <nav id="nav" aria-label="เมนูหลัก"></nav>
-</header>
-<main id="app" tabindex="-1"></main>
+<div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+<aside id="drawer" class="drawer" aria-label="เมนูหลัก" aria-hidden="true"></aside>
+<div id="page-shell" class="page-shell">
+  <header class="top">
+    <button id="menu-toggle" class="menu-toggle" type="button" aria-label="เปิดเมนู" aria-controls="drawer" aria-expanded="false">
+      <span></span><span></span><span></span>
+    </button>
+    <a class="brand" href="#/">👻 ห้อง<b>เล่าผี</b></a>
+  </header>
+  <main id="app" tabindex="-1"></main>
+</div>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="/app.js?v=35"></script>
+<script src="/app.js?v=36"></script>
 </body>
 </html>
