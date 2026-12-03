@@ -394,3 +394,6 @@ nav a[aria-current=page]{border-color:rgba(255,190,174,.12);background:rgba(224,
 .upload-progress-track i{display:block;height:100%;width:0;background:linear-gradient(90deg,#a8322c,#f25c3a);transition:width .18s ease}
 .upload-progress span{font-size:.86rem;color:var(--muted);text-align:center}
 @media(max-width:520px){.upload-row{grid-template-columns:1fr}}
+
+.profile-upload-btn{margin-left:auto;white-space:nowrap}
+@media(max-width:600px){.profile-summary{flex-wrap:wrap}.profile-upload-btn{margin-left:0;width:100%;text-align:center}}

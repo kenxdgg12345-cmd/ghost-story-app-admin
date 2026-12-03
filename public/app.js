@@ -136,18 +136,27 @@ async function viewProfile() {
   if (!state.user) { location.hash = '#/login'; return; }
   const identity = state.user.email || state.user.username;
   const initial = Array.from(identity.trim())[0]?.toUpperCase() || 'ผ';
+  const myStoriesSection = h('section', { class: 'profile-section' });
   const favoriteSection = h('section', { class: 'profile-section' });
   const historySection = h('section', { class: 'profile-section' });
   $app.replaceChildren(
-    h('div', { class: 'profile-heading' }, h('p', { class: 'eyebrow' }, 'บัญชีของฉัน'), h('h1', {}, 'โปรไฟล์'), h('p', { class: 'lead' }, 'รวมเรื่องที่คุณชอบและเรื่องที่เคยดูไว้ในที่เดียว')),
-    h('section', { class: 'profile-summary' }, h('span', { class: 'profile-avatar', 'aria-hidden': 'true' }, initial), h('div', {}, h('strong', {}, state.user.username), h('span', {}, identity))),
+    h('div', { class: 'profile-heading' }, h('p', { class: 'eyebrow' }, 'บัญชีของฉัน'), h('h1', {}, 'โปรไฟล์'), h('p', { class: 'lead' }, 'ลงคลิปเรื่องผี เพิ่มตอน และดูเรื่องที่คุณชอบหรือเคยดูไว้ในที่เดียว')),
+    h('section', { class: 'profile-summary' },
+      h('span', { class: 'profile-avatar', 'aria-hidden': 'true' }, initial),
+      h('div', {}, h('strong', {}, state.user.username), h('span', {}, identity)),
+      h('a', { class: 'btn profile-upload-btn', href: '#/upload' }, '+ ลงคลิปเรื่องผี')),
+    myStoriesSection,
     favoriteSection,
     historySection
   );
   try {
     const stories = await api('/stories');
+    const myStories = stories.filter((s) => s.author_id === state.user.id);
     const favorites = stories.filter((s) => state.library.favorites.includes(s.id));
     const history = stories.filter((s) => state.library.progress[s.id]);
+    myStoriesSection.append(h('div', { class: 'profile-section-heading' }, h('h2', {}, 'คลิปที่คุณลงไว้'), h('span', {}, `${myStories.length} เรื่อง`)));
+    myStoriesSection.append(myStories.length ? h('div', { class: 'grid' }, myStories.map(storyCard))
+      : h('div', { class: 'profile-empty' }, 'คุณยังไม่ได้ลงคลิป กดปุ่ม "+ ลงคลิปเรื่องผี" ด้านบนเพื่อเผยแพร่ไปที่หน้าแรกได้เลย'));
     favoriteSection.append(h('div', { class: 'profile-section-heading' }, h('h2', {}, 'เรื่องที่ชอบ'), h('span', {}, `${favorites.length} เรื่อง`)));
     favoriteSection.append(favorites.length ? h('div', { class: 'grid' }, favorites.map(storyCard))
       : h('div', { class: 'profile-empty' }, 'ยังไม่มีเรื่องโปรด กดหัวใจบนหน้าเล่นคลิปเพื่อเก็บเรื่องไว้ที่นี่'));
@@ -640,8 +649,8 @@ async function viewUpload(preselectStoryId) {
               duration: detectedDur
             }
           });
-          toast('ลงคลิปเรื่องใหม่เรียบร้อยแล้ว!');
-          location.hash = `#/story/${created.id}`;
+          toast('ลงคลิปเรื่องใหม่เรียบร้อยแล้ว! แสดงบนหน้าฟีดหน้าแรกแล้ว');
+          location.hash = '#/';
         } catch (e) {
           prog.hide();
           err.textContent = isOffline(e) ? offlineMsg : e.message;

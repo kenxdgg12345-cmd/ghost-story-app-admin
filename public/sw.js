@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 'v31';
+const VERSION = 'v32';
 const SHELL = `shell-${VERSION}`;
 const STORIES = `stories-${VERSION}`;
 const SHELL_FILES = ['/', '/index.html', '/style.css', '/app.js', '/vendor/qrcode.js', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
@@ -35,14 +35,11 @@ self.addEventListener('fetch', (e) => {
   // ข้อมูลส่วนตัว (/api/me ...) ไม่เก็บแคช
   if (url.pathname.startsWith('/api/')) return;
 
-  // ไฟล์หน้าเว็บ: ใช้ของเดิมทันที แล้วอัปเดตเบื้องหลัง
+  // ไฟล์หน้าเว็บ: ดึงเวอร์ชันล่าสุดจากเน็ตก่อน ถ้าออฟไลน์ค่อยใช้แคช
   e.respondWith(
-    caches.match(req).then((hit) => {
-      const net = fetch(req).then((res) => {
-        if (res.ok) { const copy = res.clone(); caches.open(SHELL).then((c) => c.put(req, copy)); }
-        return res;
-      }).catch(() => hit || caches.match('/index.html'));
-      return hit || net;
-    })
+    fetch(req).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(SHELL).then((c) => c.put(req, copy)); }
+      return res;
+    }).catch(() => caches.match(req).then((hit) => hit || caches.match('/index.html')))
   );
 });
